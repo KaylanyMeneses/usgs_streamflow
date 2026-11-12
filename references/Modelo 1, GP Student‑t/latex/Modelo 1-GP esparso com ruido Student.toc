@@ -1,0 +1,41 @@
+\babel@toc {brazil}{}\relax 
+\contentsline {section}{\numberline {1}O modelo em uma página}{3}{section.1}%
+\contentsline {section}{\numberline {2}Os dados que o modelo recebe}{4}{section.2}%
+\contentsline {subsection}{\numberline {2.1}A tabela \texttt {serie}}{4}{subsection.2.1}%
+\contentsline {subsection}{\numberline {2.2}O que o modelo recebe, em termos de vetores}{4}{subsection.2.2}%
+\contentsline {section}{\numberline {3}Conceitos}{5}{section.3}%
+\contentsline {subsection}{\numberline {3.1}Processo Gaussiano: uma distribuição sobre curvas}{5}{subsection.3.1}%
+\contentsline {subsection}{\numberline {3.2}O kernel para vazão diária}{5}{subsection.3.2}%
+\contentsline {subsection}{\numberline {3.3}Ruído Student-\textit {t} como mistura de Gaussianas}{6}{subsection.3.3}%
+\contentsline {subsection}{\numberline {3.4}Por que inferência variacional}{6}{subsection.3.4}%
+\contentsline {subsection}{\numberline {3.5}Pontos de indução e $q(\mathbf {u})$}{7}{subsection.3.5}%
+\contentsline {subsection}{\numberline {3.6}O ELBO completo do Modelo 1}{7}{subsection.3.6}%
+\contentsline {subsection}{\numberline {3.7}$q(\tau _i)$ em forma fechada: o peso de cada dia}{8}{subsection.3.7}%
+\contentsline {subsection}{\numberline {3.8}$q(\mathbf {u})$ em forma fechada quando os pesos estão fixos}{9}{subsection.3.8}%
+\contentsline {subsection}{\numberline {3.9}Previsão: média, intervalo e densidade preditiva}{9}{subsection.3.9}%
+\contentsline {subsection}{\numberline {3.10}O escore de anomalia}{10}{subsection.3.10}%
+\contentsline {section}{\numberline {4}O que usamos de cada referência}{11}{section.4}%
+\contentsline {subsection}{\numberline {4.1}O que é igual à tese e o que é adaptação}{11}{subsection.4.1}%
+\contentsline {section}{\numberline {5}O fluxo, passo a passo}{12}{section.5}%
+\contentsline {subsection}{\numberline {5.1}O que cada etapa pode ler}{12}{subsection.5.1}%
+\contentsline {subsection}{\numberline {5.2}Os passos}{12}{subsection.5.2}%
+\contentsline {paragraph}{Passo 0 --- ler a base e a tarefa de forecast.}{12}{section*.2}%
+\contentsline {paragraph}{Passo 1 --- separar uma estação.}{12}{section*.3}%
+\contentsline {paragraph}{Passo 2 --- Etapa A (treino).}{12}{section*.4}%
+\contentsline {paragraph}{Passo 3 --- seleção na validação.}{12}{section*.5}%
+\contentsline {paragraph}{Passo 4 --- Etapa B por bloco (reconstrução e escore).}{13}{section*.6}%
+\contentsline {paragraph}{Passo 5 --- Etapa B por origem (forecast).}{13}{section*.7}%
+\contentsline {paragraph}{Passo 6 --- calibração.}{13}{section*.8}%
+\contentsline {paragraph}{Passo 7 --- teste, uma vez.}{13}{section*.9}%
+\contentsline {section}{\numberline {6}Implementação}{13}{section.6}%
+\contentsline {subsection}{\numberline {6.1}Kernel e SVGP (GPyTorch)}{14}{subsection.6.1}%
+\contentsline {subsection}{\numberline {6.2}Termos Student-\textit {t} do ELBO}{14}{subsection.6.2}%
+\contentsline {subsection}{\numberline {6.3}Etapa A: aprender $\theta $ e $\sigma ^2$ no treino}{15}{subsection.6.3}%
+\contentsline {subsection}{\numberline {6.4}Etapa B: subida coordenada com $\theta $ congelado}{15}{subsection.6.4}%
+\contentsline {subsection}{\numberline {6.5}Previsão}{16}{subsection.6.5}%
+\contentsline {subsection}{\numberline {6.6}Um bloco e o forecast de uma estação}{16}{subsection.6.6}%
+\contentsline {subsection}{\numberline {6.7}Rodando sobre a \texttt {serie} (notebook \texttt {07\_modelo1\_gp})}{17}{subsection.6.7}%
+\contentsline {paragraph}{Seleção na validação.}{17}{section*.10}%
+\contentsline {paragraph}{Rodada final, calibração e teste.}{18}{section*.11}%
+\contentsline {subsection}{\numberline {6.8}Custo}{19}{subsection.6.8}%
+\contentsline {section}{\numberline {7}Decisões em aberto e cuidados}{19}{section.7}%

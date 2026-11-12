@@ -25,14 +25,14 @@ Os modelos (GP Student‑t, RGP‑t e Bayesian GPLVM) ainda não estão implemen
 
 **Divisão do trabalho:** a `main` é o guia e a pipeline de dados comum: base (`serie`), entradas de cada modelo, tarefa de forecast, linhas de base e métricas. A implementação de cada modelo fica com quem o assumiu, dentro deste escopo.
 
-| Requisito | Como a pipeline oferece | GP Student‑t | RGP‑t | Bayesian GPLVM |
-|---|---|---|---|---|
-| **Prever (forecast)** | origens e horizontes ajustáveis, entrada cortada na origem, persistência e climatologia como linhas de base ([Forecast](#forecast-origens-e-horizontes)) | condiciona nos visíveis até a origem e extrapola o kernel | lê a sequência **cortada na origem** e simula os estados à frente | **opção b:** dinâmica sobre os códigos latentes da sequência de janelas, projetada a partir da origem |
-| **Reconstruir faltantes com incerteza** | dias escondidos de propósito (`escondido_aval`), sem imputação | prevê nos dias escondidos | idem | reconstrói as células escondidas da janela |
-| **Robusto a faltantes** | máscaras; nenhum NaN nas entradas | usa só os dias visíveis | máscara no ELBO | máscara na verossimilhança |
-| **Sazonalidade** | ciclo anual preservado; seno/cosseno do dia do ano disponíveis | kernel periódico sobre `t` | `add_seasonal_channels` na entrada | `sazonal` de cada janela na dinâmica |
-| **Robusto a anomalias** | dias com problema entram no treino, sem rótulo | verossimilhança Student‑t | Student‑t | Student‑t (ou declarar se não usar) |
-| **Detectar anomalias** | rótulos dos qualificadores, limiar da calibração, métricas no teste | escore 1/E[τ] | escore 1/E[τ] | −ELBO da janela |
+| Requisito                               | Como a pipeline oferece                                                                                                                                  | GP Student‑t                                              | RGP‑t                                                             | Bayesian GPLVM                                                                                        |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| **Prever (forecast)**                   | origens e horizontes ajustáveis, entrada cortada na origem, persistência e climatologia como linhas de base ([Forecast](#forecast-origens-e-horizontes)) | condiciona nos visíveis até a origem e extrapola o kernel | lê a sequência **cortada na origem** e simula os estados à frente | **opção b:** dinâmica sobre os códigos latentes da sequência de janelas, projetada a partir da origem |
+| **Reconstruir faltantes com incerteza** | dias escondidos de propósito (`escondido_aval`), sem imputação                                                                                           | prevê nos dias escondidos                                 | idem                                                              | reconstrói as células escondidas da janela                                                            |
+| **Robusto a faltantes**                 | máscaras; nenhum NaN nas entradas                                                                                                                        | usa só os dias visíveis                                   | máscara no ELBO                                                   | máscara na verossimilhança                                                                            |
+| **Sazonalidade**                        | ciclo anual preservado; seno/cosseno do dia do ano disponíveis                                                                                           | kernel periódico sobre `t`                                | `add_seasonal_channels` na entrada                                | `sazonal` de cada janela na dinâmica                                                                  |
+| **Robusto a anomalias**                 | dias com problema entram no treino, sem rótulo                                                                                                           | verossimilhança Student‑t                                 | Student‑t                                                         | Student‑t (ou declarar se não usar)                                                                   |
+| **Detectar anomalias**                  | rótulos dos qualificadores, limiar da calibração, métricas no teste                                                                                      | escore 1/E[τ]                                             | escore 1/E[τ]                                                     | −ELBO da janela                                                                                       |
 
 **O que cada modelo entrega** (todos no mesmo formato, para a comparação):
 
@@ -62,13 +62,13 @@ origens = forecast_origins(serie, FORECAST)
 
 **Passos 1 a 5: o que muda de um modelo para outro.**
 
-| Passo | 1. GP Student‑t | 2. RGP‑t | 3. Bayesian GPLVM (opção b) |
-|---|---|---|---|
-| **1. Ler a entrada** | `load_inputs(NOME, "modelo1_gp")` → `gp_arrays(entradas, sid)` (local) ou `gp_global_arrays(entradas)` (global) | `load_inputs(NOME, "modelo2_rgp")` → `rgp_arrays(entradas)` → `add_seasonal_channels(rgp, serie)` | `load_inputs(NOME, "modelo3_gplvm")` → `gplvm_arrays` (janelas) e `load_inputs(NOME, "modelo3_gplvm_dinamica")` → `gplvm_sequence_arrays` (sequência) |
-| **2. Ajustar (só treino)** | GP variacional com verossimilhança Student‑t e kernel periódico × RBF + RBF, em `t_train`/`y_train` | ELBO com verossimilhança Student‑t só nos dias de `fit_mask` | GPLVM com Student‑t nas janelas de `select_split(gl, "treino")`, com a máscara; depois, a dinâmica x_{k+1} = f(x_k, sazonal) nas janelas da sequência com `split == "treino"` |
-| **3. Hiperparâmetros (validação)** | ν, número de pontos de indução, período: pelo NLPD nos escondidos da validação e pelo erro de forecast nas origens da validação | idem, mais o tamanho da RNN | idem, mais a dimensão latente e o tamanho da janela |
-| **4. Reconstruir e pontuar** | prever em todos os dias, condicionando em `t_context`; escore 1/E[τ] | ler a sequência e prever os dias de cada bloco; escore 1/E[τ] | inferir q(X) de cada janela com os parâmetros congelados; escore −ELBO da janela, repetido nos dias (`windows_to_days`) |
-| **5. Forecast em cada origem** | `gp_forecast_inputs` (ou `gp_global_forecast_inputs`) → prever `t_pred` | `rgp_forecast_inputs`: a RNN lê só até a origem e simula os estados à frente | `gplvm_forecast_inputs`: inferir os códigos das janelas já vistas, projetar a dinâmica e decodificar os `alvos` |
+| Passo                              | 1. GP Student‑t                                                                                                                 | 2. RGP‑t                                                                                          | 3. Bayesian GPLVM (opção b)                                                                                                                                                   |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1. Ler a entrada**               | `load_inputs(NOME, "modelo1_gp")` → `gp_arrays(entradas, sid)` (local) ou `gp_global_arrays(entradas)` (global)                 | `load_inputs(NOME, "modelo2_rgp")` → `rgp_arrays(entradas)` → `add_seasonal_channels(rgp, serie)` | `load_inputs(NOME, "modelo3_gplvm")` → `gplvm_arrays` (janelas) e `load_inputs(NOME, "modelo3_gplvm_dinamica")` → `gplvm_sequence_arrays` (sequência)                         |
+| **2. Ajustar (só treino)**         | GP variacional com verossimilhança Student‑t e kernel periódico × RBF + RBF, em `t_train`/`y_train`                             | ELBO com verossimilhança Student‑t só nos dias de `fit_mask`                                      | GPLVM com Student‑t nas janelas de `select_split(gl, "treino")`, com a máscara; depois, a dinâmica x_{k+1} = f(x_k, sazonal) nas janelas da sequência com `split == "treino"` |
+| **3. Hiperparâmetros (validação)** | ν, número de pontos de indução, período: pelo NLPD nos escondidos da validação e pelo erro de forecast nas origens da validação | idem, mais o tamanho da RNN                                                                       | idem, mais a dimensão latente e o tamanho da janela                                                                                                                           |
+| **4. Reconstruir e pontuar**       | prever em todos os dias, condicionando em `t_context`; escore 1/E[τ]                                                            | ler a sequência e prever os dias de cada bloco; escore 1/E[τ]                                     | inferir q(X) de cada janela com os parâmetros congelados; escore −ELBO da janela, repetido nos dias (`windows_to_days`)                                                       |
+| **5. Forecast em cada origem**     | `gp_forecast_inputs` (ou `gp_global_forecast_inputs`) → prever `t_pred`                                                         | `rgp_forecast_inputs`: a RNN lê só até a origem e simula os estados à frente                      | `gplvm_forecast_inputs`: inferir os códigos das janelas já vistas, projetar a dinâmica e decodificar os `alvos`                                                               |
 
 **Passos 6 e 7, iguais para todos: calibrar e medir.**
 
@@ -230,13 +230,13 @@ Os exemplos desses documentos são ilustrativos (por exemplo, séries horárias 
                                   →  06_entradas_modelo3_gplvm  →  09_modelo3_gplvm  (futuro)
 ```
 
-| Ordem | Notebook | Entrada | Saída | Quando rodar |
-|---|---|---|---|---|
-| 1 | `01_download.ipynb` | API da USGS (chave no `.env`) | um Parquet por série em `data/usgs/raw/parquets/` e a lista `..._selected.csv` | uma vez, ou ao mudar período ou estados; se cair, rode de novo e ele continua |
-| 2 | `02_serie_modelos.ipynb` | arquivos do `01` | `serie`, `stats` e `config` em `data/exports/` | uma vez por configuração da base; ao mudar `SelectionConfig` ou `SplitConfig`, troque `NOME` |
-| 3 | `03_guia_bases_modelos.ipynb` | `serie` salva pelo `02` | nada (guia) | para consultar como montar entradas, saídas, métricas e a tarefa de forecast (seção 7) |
-| 4–6 | `04_entradas_modelo1_gp.ipynb`, `05_entradas_modelo2_rgp.ipynb`, `06_entradas_modelo3_gplvm.ipynb` | `serie` salva pelo `02` | entrada de cada modelo em `data/exports/<NOME>/<modelo>/` (Parquet + `config.json`) | uma vez por base, depois do `02`; independentes entre si |
-| 7–9 | notebooks dos modelos (futuros) | entrada salva pelo `04`, `05` ou `06` | reconstrução, escores e alertas, forecast por horizonte e métricas | ao ajustar cada modelo |
+| Ordem | Notebook                                                                                           | Entrada                               | Saída                                                                               | Quando rodar                                                                                 |
+| ----- | -------------------------------------------------------------------------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| 1     | `01_download.ipynb`                                                                                | API da USGS (chave no `.env`)         | um Parquet por série em `data/usgs/raw/parquets/` e a lista `..._selected.csv`      | uma vez, ou ao mudar período ou estados; se cair, rode de novo e ele continua                |
+| 2     | `02_serie_modelos.ipynb`                                                                           | arquivos do `01`                      | `serie`, `stats` e `config` em `data/exports/`                                      | uma vez por configuração da base; ao mudar `SelectionConfig` ou `SplitConfig`, troque `NOME` |
+| 3     | `03_guia_bases_modelos.ipynb`                                                                      | `serie` salva pelo `02`               | nada (guia)                                                                         | para consultar como montar entradas, saídas, métricas e a tarefa de forecast (seção 7)       |
+| 4–6   | `04_entradas_modelo1_gp.ipynb`, `05_entradas_modelo2_rgp.ipynb`, `06_entradas_modelo3_gplvm.ipynb` | `serie` salva pelo `02`               | entrada de cada modelo em `data/exports/<NOME>/<modelo>/` (Parquet + `config.json`) | uma vez por base, depois do `02`; independentes entre si                                     |
+| 7–9   | notebooks dos modelos (futuros)                                                                    | entrada salva pelo `04`, `05` ou `06` | reconstrução, escores e alertas, forecast por horizonte e métricas                  | ao ajustar cada modelo                                                                       |
 
 Os notebooks `04`–`06` **só preparam os dados**: não ajustam nenhum modelo. O ajuste, a previsão e as métricas ficam nos notebooks dos modelos (`07`–`09`), que só leem a entrada salva.
 
@@ -396,11 +396,11 @@ stats = pd.read_csv(EXPORT_ROOT / f"{NOME}_stats.csv", index_col="sensor_id")   
 
 Cada um monta a entrada do seu modelo a partir da mesma `serie`, com as 200 estações:
 
-| Modelo | Notebook | Função | Como lê a `serie` | Arquivo salvo |
-|---|---|---|---|---|
-| 1. GP Student‑t | `04_entradas_modelo1_gp.ipynb` | `gp_inputs(serie, sensor_id)` | pares (dia, vazão) de uma estação, sem NaN | `modelo1_gp/entradas.parquet`: uma linha por (estação, dia), com `ajuste`, `visivel` e `escondido_aval` |
-| 2. RGP‑t | `05_entradas_modelo2_rgp.ipynb` | `rgp_inputs(serie)` | todas as estações como sequências completas `(S, T)`, com 0 nos dias sem valor e uma máscara | `modelo2_rgp/entradas.parquet`: uma linha por (estação, dia), com `y_entrada`, `visivel`, `escondido_aval` e `y_true` |
-| 3. Bayesian GPLVM | `06_entradas_modelo3_gplvm.ipynb` | `gplvm_inputs(serie, window=7)` | janelas de 7 dias de cada estação, montadas dentro de cada bloco, também com máscara | `modelo3_gplvm/janelas.parquet`: uma linha por janela, com `t_k`, `y_k`, `mask_k`, `true_k` e `hidden_k` |
+| Modelo                       | Notebook                          | Função                            | Como lê a `serie`                                                                                                 | Arquivo salvo                                                                                                               |
+| ---------------------------- | --------------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| 1. GP Student‑t              | `04_entradas_modelo1_gp.ipynb`    | `gp_inputs(serie, sensor_id)`     | pares (dia, vazão) de uma estação, sem NaN                                                                        | `modelo1_gp/entradas.parquet`: uma linha por (estação, dia), com `ajuste`, `visivel` e `escondido_aval`                     |
+| 2. RGP‑t                     | `05_entradas_modelo2_rgp.ipynb`   | `rgp_inputs(serie)`               | todas as estações como sequências completas `(S, T)`, com 0 nos dias sem valor e uma máscara                      | `modelo2_rgp/entradas.parquet`: uma linha por (estação, dia), com `y_entrada`, `visivel`, `escondido_aval` e `y_true`       |
+| 3. Bayesian GPLVM            | `06_entradas_modelo3_gplvm.ipynb` | `gplvm_inputs(serie, window=7)`   | janelas de 7 dias de cada estação, montadas dentro de cada bloco, também com máscara                              | `modelo3_gplvm/janelas.parquet`: uma linha por janela, com `t_k`, `y_k`, `mask_k`, `true_k` e `hidden_k`                    |
 | 3. GPLVM, forecast (opção b) | `06_entradas_modelo3_gplvm.ipynb` | `gplvm_sequence(serie, window=7)` | sequência completa de janelas de cada estação, em ordem, numa grade de calendário comum (para a dinâmica latente) | `modelo3_gplvm_dinamica/sequencia.parquet`: uma linha por (estação, janela), com `janela`, `t_inicio`, `split` e as células |
 
 Os arquivos ficam em `data/exports/<NOME>/`, ao lado de um `config.json` com as escolhas usadas (estações, estação local do GP, janela do GPLVM). Os rótulos de anomalia não vão para esses arquivos: ficam na `serie`, que é o que a avaliação lê. Os três notebooks são independentes entre si. Cada um também mostra a entrada do forecast numa origem de exemplo; o do RGP‑t mostra a sazonalidade na entrada (`add_seasonal_channels`), calculada a partir das datas, sem arquivo próprio.
@@ -457,18 +457,18 @@ Para usar menos estações, filtre `entradas` antes de converter (por exemplo, `
 
 ### Onde mudar cada coisa
 
-| O que | Onde |
-|---|---|
-| Período, estados, cobertura, número de estações baixadas | `DownloadConfig`, no `01_download.ipynb` |
-| Estações que entram na `serie` (quantidade, completude, zeros, lista de candidatas) | `SelectionConfig`, no `02_serie_modelos.ipynb` (com outro `NOME`) |
-| Proporção dos blocos, pontos escondidos, transformação | `SplitConfig`, no `02_serie_modelos.ipynb` (com outro `NOME`) |
-| Qual base cada entrada usa | `NOME`, no início dos notebooks `04`–`06` |
-| Estação do caso local | `ESTACAO`, no `04_entradas_modelo1_gp.ipynb` |
-| Tamanho da janela e fração máxima sem valor do GPLVM | `JANELA` e `MAX_FALTANTE`, no `06_entradas_modelo3_gplvm.ipynb` |
-| Horizontes do forecast e espaçamento das origens | `ForecastConfig(horizons=..., origin_step=...)`, onde o forecast é feito (padrão da comparação: `(1, 7, 30)` e `30`) |
-| Gerar de novo uma entrada com outras escolhas | apagar a pasta `data/exports/<NOME>/<modelo>/` e rodar o notebook de novo |
-| Códigos que viram anomalia | `PROBLEM_QUALIFIERS`, em `src/model_data.py` (depois, gere a base de novo com outro `NOME`) |
-| Chave da API | `.env` |
+| O que                                                                               | Onde                                                                                                                 |
+| ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Período, estados, cobertura, número de estações baixadas                            | `DownloadConfig`, no `01_download.ipynb`                                                                             |
+| Estações que entram na `serie` (quantidade, completude, zeros, lista de candidatas) | `SelectionConfig`, no `02_serie_modelos.ipynb` (com outro `NOME`)                                                    |
+| Proporção dos blocos, pontos escondidos, transformação                              | `SplitConfig`, no `02_serie_modelos.ipynb` (com outro `NOME`)                                                        |
+| Qual base cada entrada usa                                                          | `NOME`, no início dos notebooks `04`–`06`                                                                            |
+| Estação do caso local                                                               | `ESTACAO`, no `04_entradas_modelo1_gp.ipynb`                                                                         |
+| Tamanho da janela e fração máxima sem valor do GPLVM                                | `JANELA` e `MAX_FALTANTE`, no `06_entradas_modelo3_gplvm.ipynb`                                                      |
+| Horizontes do forecast e espaçamento das origens                                    | `ForecastConfig(horizons=..., origin_step=...)`, onde o forecast é feito (padrão da comparação: `(1, 7, 30)` e `30`) |
+| Gerar de novo uma entrada com outras escolhas                                       | apagar a pasta `data/exports/<NOME>/<modelo>/` e rodar o notebook de novo                                            |
+| Códigos que viram anomalia                                                          | `PROBLEM_QUALIFIERS`, em `src/model_data.py` (depois, gere a base de novo com outro `NOME`)                          |
+| Chave da API                                                                        | `.env`                                                                                                               |
 
 Se `n_sensors` passar do número de estações que atendem aos filtros, aparece o erro `Só N estações passam nos filtros; pedido: M`; N é o máximo possível.
 
@@ -528,38 +528,38 @@ Os arquivos do download antigo (2010–2024, um arquivo por lote) estão em `dat
 
 `build_model_dataset` devolve uma tabela no formato longo: uma linha por (estação, dia), com o calendário completo do período. Exemplo ilustrativo da saída:
 
-| sensor_id | t | data | split | y_bruto | y | observado | escondido_aval | visivel | aprovacao | qualificador | anomalia |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| USGS-11532500 | 0 | 2010-01-01 | treino | 812.0 | 0.41 | 1 | 0 | 1 | Approved | | 0 |
-| USGS-11532500 | 1 | 2010-01-02 | treino | NaN | NaN | 0 | 0 | 0 | | | 0 |
-| USGS-11532500 | 19 | 2010-01-20 | treino | 2350.0 | 1.37 | 1 | 0 | 1 | Approved | ESTIMATED;ICE | 1 |
-| USGS-11532500 | 3339 | 2019-02-22 | validacao | 640.0 | 0.18 | 1 | **1** | 0 | Approved | | 0 |
-| USGS-11532500 | 4657 | 2022-10-02 | teste | 95.3 | −1.22 | 1 | 0 | 1 | Provisional | | 0 |
-| USGS-11530500 | 0 | 2010-01-01 | treino | 1540.0 | 0.33 | 1 | 0 | 1 | Approved | | 0 |
+| sensor_id     | t    | data       | split     | y_bruto | y     | observado | escondido_aval | visivel | aprovacao   | qualificador  | anomalia |
+| ------------- | ---- | ---------- | --------- | ------- | ----- | --------- | -------------- | ------- | ----------- | ------------- | -------- |
+| USGS-11532500 | 0    | 2010-01-01 | treino    | 812.0   | 0.41  | 1         | 0              | 1       | Approved    |               | 0        |
+| USGS-11532500 | 1    | 2010-01-02 | treino    | NaN     | NaN   | 0         | 0              | 0       |             |               | 0        |
+| USGS-11532500 | 19   | 2010-01-20 | treino    | 2350.0  | 1.37  | 1         | 0              | 1       | Approved    | ESTIMATED;ICE | 1        |
+| USGS-11532500 | 3339 | 2019-02-22 | validacao | 640.0   | 0.18  | 1         | **1**          | 0       | Approved    |               | 0        |
+| USGS-11532500 | 4657 | 2022-10-02 | teste     | 95.3    | −1.22 | 1         | 0              | 1       | Provisional |               | 0        |
+| USGS-11530500 | 0    | 2010-01-01 | treino    | 1540.0  | 0.33  | 1         | 0              | 1       | Approved    |               | 0        |
 
-| Coluna | Significado |
-|---|---|
-| `sensor_id` | estação (`monitoring_location_id`) |
-| `t` | índice do dia dentro da estação (0, 1, 2, …); o mesmo `t` é o mesmo dia em todas as estações |
-| `data` | data do dia |
-| `split` | bloco cronológico: `treino`, `validacao`, `calibracao` ou `teste` |
-| `y_bruto` | vazão original em ft³/s (NaN quando não existe valor) |
-| `y` | `log1p(y_bruto)` padronizado por estação, com média e desvio só do treino |
-| `observado` | 1 se existe valor; 0 se é faltante real |
-| `escondido_aval` | 1 se o valor existe mas foi escondido dos modelos para medir a reconstrução |
-| `visivel` | 1 se o modelo pode usar o valor (`observado = 1` e `escondido_aval = 0`) |
-| `aprovacao` | status de revisão da USGS: `Approved` (revisado) ou `Provisional` (ainda pode mudar); vazio sem valor |
-| `qualificador` | qualificador original da USGS, por extenso e em maiúsculas (ex.: `ICE`, `EQUIP`, `ESTIMATED`); vazio quando não há; vários são separados por `;` |
-| `anomalia` | 1 se `qualificador` indica problema (`EQUIP`, `ICE`, `BACKWATER`, `MAINT…`, `FLOOD`); só para avaliação |
+| Coluna           | Significado                                                                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `sensor_id`      | estação (`monitoring_location_id`)                                                                                                               |
+| `t`              | índice do dia dentro da estação (0, 1, 2, …); o mesmo `t` é o mesmo dia em todas as estações                                                     |
+| `data`           | data do dia                                                                                                                                      |
+| `split`          | bloco cronológico: `treino`, `validacao`, `calibracao` ou `teste`                                                                                |
+| `y_bruto`        | vazão original em ft³/s (NaN quando não existe valor)                                                                                            |
+| `y`              | `log1p(y_bruto)` padronizado por estação, com média e desvio só do treino                                                                        |
+| `observado`      | 1 se existe valor; 0 se é faltante real                                                                                                          |
+| `escondido_aval` | 1 se o valor existe mas foi escondido dos modelos para medir a reconstrução                                                                      |
+| `visivel`        | 1 se o modelo pode usar o valor (`observado = 1` e `escondido_aval = 0`)                                                                         |
+| `aprovacao`      | status de revisão da USGS: `Approved` (revisado) ou `Provisional` (ainda pode mudar); vazio sem valor                                            |
+| `qualificador`   | qualificador original da USGS, por extenso e em maiúsculas (ex.: `ICE`, `EQUIP`, `ESTIMATED`); vazio quando não há; vários são separados por `;` |
+| `anomalia`       | 1 se `qualificador` indica problema (`EQUIP`, `ICE`, `BACKWATER`, `MAINT…`, `FLOOD`); só para avaliação                                          |
 
 ### Uso de cada split
 
-| Split | Padrão | Uso |
-|---|---|---|
-| `treino` | 60% (2010-01-01 → 2019-08-07) | ajustar os modelos (ELBO) e as estatísticas de normalização |
-| `validacao` | 15% (2019-08-08 → 2021-12-31) | objetivo da otimização Bayesiana: NLPD nos pontos escondidos |
+| Split        | Padrão                        | Uso                                                                           |
+| ------------ | ----------------------------- | ----------------------------------------------------------------------------- |
+| `treino`     | 60% (2010-01-01 → 2019-08-07) | ajustar os modelos (ELBO) e as estatísticas de normalização                   |
+| `validacao`  | 15% (2019-08-08 → 2021-12-31) | objetivo da otimização Bayesiana: NLPD nos pontos escondidos                  |
 | `calibracao` | 10% (2022-01-01 → 2023-08-07) | conformal prediction: quantil dos resíduos normalizados nos pontos escondidos |
-| `teste` | 15% (2023-08-08 → 2025-12-31) | métricas finais, usado uma única vez |
+| `teste`      | 15% (2023-08-08 → 2025-12-31) | métricas finais, usado uma única vez                                          |
 
 As datas valem para o período 2010–2025 com as frações padrão; confira em `split_summary(serie)`.
 
@@ -674,9 +674,9 @@ Y_val_true, H_val = va["Y_true"], va["hidden"]                       # reconstru
 
 ### Entrada por bloco
 
-| Bloco | Modelo faz | Função de apoio |
-|---|---|---|
-| `treino` | ajusta os parâmetros só com dias visíveis | GP: `t_train`/`y_train`; RGP: `fit_mask`; GPLVM: `select_split(gl, "treino")` |
+| Bloco                              | Modelo faz                                                                                | Função de apoio                                                                                                      |
+| ---------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `treino`                           | ajusta os parâmetros só com dias visíveis                                                 | GP: `t_train`/`y_train`; RGP: `fit_mask`; GPLVM: `select_split(gl, "treino")`                                        |
 | `validacao`, `calibracao`, `teste` | prevê com parâmetros congelados; pode ler dias visíveis como entrada, nunca os escondidos | GP: `splits[bloco]` + `t_context`; RGP: `split_masks[bloco]` e `eval_masks[bloco]`; GPLVM: `select_split(gl, bloco)` |
 
 ### Vazão zero × o 0 de preenchimento
@@ -687,11 +687,11 @@ O 0 colocado nas lacunas (RGP e GPLVM) está na escala de `y`, não na escala da
 
 Os três modelos entregam a mesma tabela, uma linha por (estação, dia):
 
-| sensor_id | data | split | media | q025 | q975 | escore | alerta |
-|---|---|---|---|---|---|---|---|
-| USGS-11532500 | 2023-01-10 | teste | 0.42 | −0.30 | 1.15 | 0.9 | 0 |
-| USGS-11532500 | 2023-01-11 | teste | 0.45 | −0.28 | 1.18 | 7.3 | 1 |
-| USGS-11532500 | 2023-01-12 | teste | 0.47 | −0.25 | 1.20 | NaN | |
+| sensor_id     | data       | split | media | q025  | q975 | escore | alerta |
+| ------------- | ---------- | ----- | ----- | ----- | ---- | ------ | ------ |
+| USGS-11532500 | 2023-01-10 | teste | 0.42  | −0.30 | 1.15 | 0.9    | 0      |
+| USGS-11532500 | 2023-01-11 | teste | 0.45  | −0.28 | 1.18 | 7.3    | 1      |
+| USGS-11532500 | 2023-01-12 | teste | 0.47  | −0.25 | 1.20 | NaN    |        |
 
 - `media`, `q025`, `q975`: previsão e intervalo de 95% na escala de `y` (use `stats` para voltar a ft³/s).
 - `escore`: quanto maior, mais anômalo. Modelos 1 e 2: 1/E[τ] (nos dias de validação e teste, a mesma fórmula aplicada à previsão do modelo). Modelo 3: −ELBO da janela, repetido em cada dia dela. É NaN nos dias sem valor visível.
@@ -699,11 +699,11 @@ Os três modelos entregam a mesma tabela, uma linha por (estação, dia):
 
 ### Três avaliações separadas
 
-| Avaliação | Pergunta | Colunas | Métricas |
-|---|---|---|---|
-| Reconstrução | o modelo acerta o valor quando o dado falta? | `escondido_aval` (só dias normais) e `y_bruto` | RMSE, NLPD, cobertura do intervalo de 95% |
-| Detecção | o modelo aponta os dias com problema? | `escore`/`alerta` contra `anomalia` | AUC, recall e precisão, só no `teste` |
-| Forecast | o modelo prevê os próximos dias só com o passado? | alvos de `forecast_targets` (`avaliar = 1`) | RMSE, MAE, cobertura e interval score **por horizonte**, só no `teste` |
+| Avaliação    | Pergunta                                          | Colunas                                        | Métricas                                                               |
+| ------------ | ------------------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------- |
+| Reconstrução | o modelo acerta o valor quando o dado falta?      | `escondido_aval` (só dias normais) e `y_bruto` | RMSE, NLPD, cobertura do intervalo de 95%                              |
+| Detecção     | o modelo aponta os dias com problema?             | `escore`/`alerta` contra `anomalia`            | AUC, recall e precisão, só no `teste`                                  |
+| Forecast     | o modelo prevê os próximos dias só com o passado? | alvos de `forecast_targets` (`avaliar = 1`)    | RMSE, MAE, cobertura e interval score **por horizonte**, só no `teste` |
 
 A máscara não ajuda nem atrapalha a detecção: os dias escondidos são sorteados só entre dias sem código de problema.
 
@@ -736,12 +736,12 @@ A análise completa está em `references/Consideracoes_anomalias.md`.
 
 Para saber se o modelo detecta anomalias numa estação, ela precisa ter anomalias rotuladas no teste. **Escolher a estação por isso não é vazamento**: é escolher um caso de teste que contém o fenômeno a ser medido. O vazamento está em outras coisas:
 
-| Situação | É vazamento? |
-|---|---|
-| Escolher estações com anomalias no teste para **avaliar** a detecção, antes de rodar o modelo | não; declare o critério no trabalho |
-| Usar o teste para **ajustar** o modelo, escolher hiperparâmetros ou o limiar | sim |
-| Rodar o modelo em várias estações e **relatar só as que deram bom resultado** | sim (*cherry-picking*) |
-| Apresentar o resultado dessas estações como se valesse para **qualquer** estação | sim; o conjunto foi escolhido por ter anomalias |
+| Situação                                                                                      | É vazamento?                                    |
+| --------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| Escolher estações com anomalias no teste para **avaliar** a detecção, antes de rodar o modelo | não; declare o critério no trabalho             |
+| Usar o teste para **ajustar** o modelo, escolher hiperparâmetros ou o limiar                  | sim                                             |
+| Rodar o modelo em várias estações e **relatar só as que deram bom resultado**                 | sim (*cherry-picking*)                          |
+| Apresentar o resultado dessas estações como se valesse para **qualquer** estação              | sim; o conjunto foi escolhido por ter anomalias |
 
 O limiar de alerta (`threshold_from_calibration`) é o percentil dos escores da `calibracao` e não usa os rótulos, então basta a estação ter anomalias no teste. Para listar as candidatas, usando `por_bloco` e `cobertura` de [Cobertura fora do treino](#cobertura-fora-do-treino):
 
@@ -762,50 +762,50 @@ Três formas de avaliar a detecção localmente, que se complementam:
 
 ## Condições e restrições dos dados
 
-| Condição | Padrão | Onde configurar |
-|---|---|---|
-| Vazão média diária (`00060` / `00003`) | fixo | `DownloadConfig` / `.env` |
-| Período | 2010-01-01 a 2025-12-31 | `DownloadConfig(date_start, date_end)`; `USGS_DATE_START`, `USGS_DATE_END` |
-| Estados baixados | California, Montana, Minnesota | `DownloadConfig(states, use_top_state)` |
-| Só locais do tipo Stream (`ST`) | fixo (exclui canais, valas, lagos, nascentes e riachos de maré) | `src/download.py` |
-| Cobertura do registro no catálogo | toca o período (`overlaps`) | `DownloadConfig.require_full_coverage` |
-| Uma série por estação | `primary` e, no empate, a mais antiga | `src/download.py` (`select_series`) |
-| Completude mínima no treino | ≥ 95% dos dias com valor | `SelectionConfig.min_completeness` |
-| Fração de zeros no treino (exclui rios intermitentes) | ≤ 5% | `SelectionConfig.max_zero_frac` |
-| Vazão negativa | estação descartada | fixo |
-| Número de estações | 10 no código (1 = univariado); a `serie` em uso (`serie_2010_2025_200est`) tem 200 | `SelectionConfig.n_sensors` |
-| Restringir a um conjunto de estações (ex.: vizinhas) | desligado | `SelectionConfig.candidates` |
-| Proporção dos splits | 60 / 15 / 10 / 15 | `SplitConfig.fracs` |
-| Pontos escondidos por bloco fora do treino | 10% | `SplitConfig.hidden_frac` |
-| Tamanho das lacunas escondidas | 1 dia (isolado) | `SplitConfig.hidden_block_len` |
-| Transformação | `log1p` + padronização por estação | `SplitConfig.log_transform` |
-| Códigos que viram `anomalia = 1` | `EQUIP`, `ICE`, `BACKWATER`, `MAINT…`, `FLOOD` (e as abreviações Eqp, Ice, Bkw, Mnt, Fld) | `PROBLEM_QUALIFIERS` em `src/model_data.py` |
+| Condição                                              | Padrão                                                                                    | Onde configurar                                                            |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Vazão média diária (`00060` / `00003`)                | fixo                                                                                      | `DownloadConfig` / `.env`                                                  |
+| Período                                               | 2010-01-01 a 2025-12-31                                                                   | `DownloadConfig(date_start, date_end)`; `USGS_DATE_START`, `USGS_DATE_END` |
+| Estados baixados                                      | California, Montana, Minnesota                                                            | `DownloadConfig(states, use_top_state)`                                    |
+| Só locais do tipo Stream (`ST`)                       | fixo (exclui canais, valas, lagos, nascentes e riachos de maré)                           | `src/download.py`                                                          |
+| Cobertura do registro no catálogo                     | toca o período (`overlaps`)                                                               | `DownloadConfig.require_full_coverage`                                     |
+| Uma série por estação                                 | `primary` e, no empate, a mais antiga                                                     | `src/download.py` (`select_series`)                                        |
+| Completude mínima no treino                           | ≥ 95% dos dias com valor                                                                  | `SelectionConfig.min_completeness`                                         |
+| Fração de zeros no treino (exclui rios intermitentes) | ≤ 5%                                                                                      | `SelectionConfig.max_zero_frac`                                            |
+| Vazão negativa                                        | estação descartada                                                                        | fixo                                                                       |
+| Número de estações                                    | 10 no código (1 = univariado); a `serie` em uso (`serie_2010_2025_200est`) tem 200        | `SelectionConfig.n_sensors`                                                |
+| Restringir a um conjunto de estações (ex.: vizinhas)  | desligado                                                                                 | `SelectionConfig.candidates`                                               |
+| Proporção dos splits                                  | 60 / 15 / 10 / 15                                                                         | `SplitConfig.fracs`                                                        |
+| Pontos escondidos por bloco fora do treino            | 10%                                                                                       | `SplitConfig.hidden_frac`                                                  |
+| Tamanho das lacunas escondidas                        | 1 dia (isolado)                                                                           | `SplitConfig.hidden_block_len`                                             |
+| Transformação                                         | `log1p` + padronização por estação                                                        | `SplitConfig.log_transform`                                                |
+| Códigos que viram `anomalia = 1`                      | `EQUIP`, `ICE`, `BACKWATER`, `MAINT…`, `FLOOD` (e as abreviações Eqp, Ice, Bkw, Mnt, Fld) | `PROBLEM_QUALIFIERS` em `src/model_data.py`                                |
 
 A API OGC devolve os qualificadores por extenso e em maiúsculas, juntados por `;` (ex.: `ESTIMATED;ICE`, `EQUIP;ESTIMATED`). `ESTIMATED`, `REVISED`, `FORCEINTERPOLATION`, `RATINGDEV` e outros registros de processamento não viram anomalia. A seção 4.1 do `02_serie_modelos.ipynb` lista os qualificadores reais e mostra quais viram anomalia.
 
 ## Pontos de atenção: vazamento de dados e viés
 
-| Risco | Por que acontece | Como o código evita / o que fazer |
-|---|---|---|
-| Split aleatório entre dias | dias vizinhos são quase iguais; o teste "vê" o treino | splits em blocos cronológicos, com as mesmas datas de corte para todas as estações |
-| Normalização com dados futuros | média e desvio calculados com validação ou teste | estatísticas só de `treino` com `visivel = 1` |
-| Seleção de estações olhando o futuro | completude ou zeros calculados no período inteiro | filtros calculados só no bloco `treino` |
-| Rótulos no treino | `anomalia`, `aprovacao` ou `qualificador` usados como entrada do modelo ou para montar a `serie` | nenhuma função de treino ou seleção usa essas colunas; a `serie` compartilhada não é filtrada por número de anomalias |
-| Otimização tocando o teste | hiperparâmetros ou limiares escolhidos olhando o teste | otimização Bayesiana só em `validacao`, conformal só em `calibracao`, teste usado uma vez |
-| Ponto escondido usado na própria previsão | o valor verdadeiro entra no ajuste | `visivel = 0` nos escondidos; os modelos só recebem `visivel = 1` |
-| Imputação fácil demais | dia isolado escondido tem vizinhos observados dos dois lados | reportar também `hidden_block_len > 1` (ex.: 7 dias) para simular lacunas reais |
-| Janelas atravessando splits (GPLVM) | uma janela mistura dias de treino e teste | `gplvm_inputs` monta as janelas dentro de cada split; na sequência do forecast (`gplvm_sequence`), essas janelas têm `split = 'misto'` e ficam fora do ajuste da dinâmica |
-| Futuro na entrada do forecast | o modelo lê dias depois da origem (por exemplo, `rnn_in` inteiro no RGP‑t, ou uma RNN bidirecional) | usar só as entradas cortadas na origem (`gp_forecast_inputs`, `rgp_forecast_inputs`, `gplvm_forecast_inputs`) |
-| Um único intervalo para todos os horizontes | o erro cresce com o horizonte; um fator conformal único deixa h = 30 com cobertura baixa | fator conformal por horizonte, calculado na `calibracao` |
-| Dados provisórios no teste | os últimos anos costumam ser `Provisional`, com erros ainda não revisados nem rotulados | conferir `split_summary` e reportar o desempenho separando `Approved` e `Provisional` |
-| Rótulos incompletos | há dias problemáticos sem código; cheias reais não têm código | tratar a precisão como limite inferior; inspecionar os maiores escores fora dos dias rotulados |
-| Código `ESTIMATED` | o valor já foi corrigido pela USGS, a anomalia pode ter sido apagada | não entra em `anomalia`; analisar à parte se necessário |
-| `ICE` sazonal | gelo se repete todo inverno e pode ser aprendido como normal | analisar o recall por código; estações frias concentram esse rótulo |
-| Escolha de estações pelas anomalias | montar a `serie` (ou escolher a `seed`) para ter anomalias no teste; ou relatar só as estações em que o modelo foi bem | para a `serie`, aumentar `n_sensors` ou incluir estados sem olhar os rótulos; para o caso local, escolher a estação pelos rótulos **antes** de rodar o modelo e declarar o critério (veja [Avaliar a detecção numa estação](#avaliar-a-detecção-numa-estação-caso-local)) |
-| `serie` montada de novo para cada modelo | os dias escondidos dependem do conjunto de estações; outra seleção muda a máscara | salvar a `serie` uma vez e todos lerem o mesmo arquivo (veja [Uma `serie` para todos os modelos](#uma-serie-para-todos-os-modelos)) |
-| Cobertura só checada no treino | uma estação completa no treino pode estar quase vazia no teste | conferir a cobertura por bloco (veja [Cobertura fora do treino](#cobertura-fora-do-treino)) |
-| Conformal em série temporal | o split conformal supõe dados trocáveis, o que não vale no tempo | calibração colada ao teste; citar o conformal adaptativo (ACI) como alternativa |
-| Mudança ao longo dos anos | regulação, clima ou troca de equipamento alteram a série | comparar as métricas entre validação e teste; declarar como limitação |
+| Risco                                       | Por que acontece                                                                                                       | Como o código evita / o que fazer                                                                                                                                                                                                                                         |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Split aleatório entre dias                  | dias vizinhos são quase iguais; o teste "vê" o treino                                                                  | splits em blocos cronológicos, com as mesmas datas de corte para todas as estações                                                                                                                                                                                        |
+| Normalização com dados futuros              | média e desvio calculados com validação ou teste                                                                       | estatísticas só de `treino` com `visivel = 1`                                                                                                                                                                                                                             |
+| Seleção de estações olhando o futuro        | completude ou zeros calculados no período inteiro                                                                      | filtros calculados só no bloco `treino`                                                                                                                                                                                                                                   |
+| Rótulos no treino                           | `anomalia`, `aprovacao` ou `qualificador` usados como entrada do modelo ou para montar a `serie`                       | nenhuma função de treino ou seleção usa essas colunas; a `serie` compartilhada não é filtrada por número de anomalias                                                                                                                                                     |
+| Otimização tocando o teste                  | hiperparâmetros ou limiares escolhidos olhando o teste                                                                 | otimização Bayesiana só em `validacao`, conformal só em `calibracao`, teste usado uma vez                                                                                                                                                                                 |
+| Ponto escondido usado na própria previsão   | o valor verdadeiro entra no ajuste                                                                                     | `visivel = 0` nos escondidos; os modelos só recebem `visivel = 1`                                                                                                                                                                                                         |
+| Imputação fácil demais                      | dia isolado escondido tem vizinhos observados dos dois lados                                                           | reportar também `hidden_block_len > 1` (ex.: 7 dias) para simular lacunas reais                                                                                                                                                                                           |
+| Janelas atravessando splits (GPLVM)         | uma janela mistura dias de treino e teste                                                                              | `gplvm_inputs` monta as janelas dentro de cada split; na sequência do forecast (`gplvm_sequence`), essas janelas têm `split = 'misto'` e ficam fora do ajuste da dinâmica                                                                                                 |
+| Futuro na entrada do forecast               | o modelo lê dias depois da origem (por exemplo, `rnn_in` inteiro no RGP‑t, ou uma RNN bidirecional)                    | usar só as entradas cortadas na origem (`gp_forecast_inputs`, `rgp_forecast_inputs`, `gplvm_forecast_inputs`)                                                                                                                                                             |
+| Um único intervalo para todos os horizontes | o erro cresce com o horizonte; um fator conformal único deixa h = 30 com cobertura baixa                               | fator conformal por horizonte, calculado na `calibracao`                                                                                                                                                                                                                  |
+| Dados provisórios no teste                  | os últimos anos costumam ser `Provisional`, com erros ainda não revisados nem rotulados                                | conferir `split_summary` e reportar o desempenho separando `Approved` e `Provisional`                                                                                                                                                                                     |
+| Rótulos incompletos                         | há dias problemáticos sem código; cheias reais não têm código                                                          | tratar a precisão como limite inferior; inspecionar os maiores escores fora dos dias rotulados                                                                                                                                                                            |
+| Código `ESTIMATED`                          | o valor já foi corrigido pela USGS, a anomalia pode ter sido apagada                                                   | não entra em `anomalia`; analisar à parte se necessário                                                                                                                                                                                                                   |
+| `ICE` sazonal                               | gelo se repete todo inverno e pode ser aprendido como normal                                                           | analisar o recall por código; estações frias concentram esse rótulo                                                                                                                                                                                                       |
+| Escolha de estações pelas anomalias         | montar a `serie` (ou escolher a `seed`) para ter anomalias no teste; ou relatar só as estações em que o modelo foi bem | para a `serie`, aumentar `n_sensors` ou incluir estados sem olhar os rótulos; para o caso local, escolher a estação pelos rótulos **antes** de rodar o modelo e declarar o critério (veja [Avaliar a detecção numa estação](#avaliar-a-detecção-numa-estação-caso-local)) |
+| `serie` montada de novo para cada modelo    | os dias escondidos dependem do conjunto de estações; outra seleção muda a máscara                                      | salvar a `serie` uma vez e todos lerem o mesmo arquivo (veja [Uma `serie` para todos os modelos](#uma-serie-para-todos-os-modelos))                                                                                                                                       |
+| Cobertura só checada no treino              | uma estação completa no treino pode estar quase vazia no teste                                                         | conferir a cobertura por bloco (veja [Cobertura fora do treino](#cobertura-fora-do-treino))                                                                                                                                                                               |
+| Conformal em série temporal                 | o split conformal supõe dados trocáveis, o que não vale no tempo                                                       | calibração colada ao teste; citar o conformal adaptativo (ACI) como alternativa                                                                                                                                                                                           |
+| Mudança ao longo dos anos                   | regulação, clima ou troca de equipamento alteram a série                                                               | comparar as métricas entre validação e teste; declarar como limitação                                                                                                                                                                                                     |
 
 ## Dados de referência e semântica
 

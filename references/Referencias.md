@@ -9,10 +9,11 @@
 
 **Modelo 1, GP Student‑t**
 
-| Referência                                                                                          | Para quê                          | Temos        |
-| --------------------------------------------------------------------------------------------------- | --------------------------------- | ------------ |
-| Mattos (2017), tese _Recurrent Gaussian Processes and Robust Dynamical Modeling_ (UFC), seção 4.1.1 | GP‑tVB: Student‑t com τ por ponto | sim (online) |
-| Saul et al. (2016), _Chained Gaussian Processes_ (AISTATS)                                          | Student‑t ignorando outliers      | sim (online) |
+| Referência                                                                                          | Para quê                                                     | Temos        |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | ------------ |
+| Mattos (2017), tese _Recurrent Gaussian Processes and Robust Dynamical Modeling_ (UFC), seção 4.1.1 | GP‑tVB: Student‑t com τ por ponto                            | sim (online) |
+| Saul et al. (2016), _Chained Gaussian Processes_ (AISTATS)                                          | Student‑t ignorando outliers     | sim (online) |
+| Hensman, Fusi & Lawrence (2013), Gaussian Processes for Big Data (UAI)                              | SVGP: pontos de indução, q(u) explícito e ELBO com minibatch | sim (PDF)    |
 
 **Modelo 2, RGP‑t**
 

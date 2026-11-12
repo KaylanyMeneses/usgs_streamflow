@@ -1,0 +1,918 @@
+\documentclass[11pt,a4paper]{article}
+
+% ------------------------------------------------------------------ pacotes
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,array,tabularx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,fit,backgrounds}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage[most]{tcolorbox}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage[brazilian]{cleveref}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\parskip}{4pt}
+\setlength{\emergencystretch}{3em}
+
+% ------------------------------------------------------------------ caixas
+\newtcolorbox{intuicao}[1][]{colback=blue!4,colframe=blue!45!black,fonttitle=\bfseries,
+	title={Intuição#1},sharp corners,boxrule=0.6pt,left=6pt,right=6pt}
+\newtcolorbox{nocodigo}[1][]{colback=green!4,colframe=green!40!black,fonttitle=\bfseries,
+	title={No código#1},sharp corners,boxrule=0.6pt,left=6pt,right=6pt}
+\newtcolorbox{atencao}[1][]{colback=red!4,colframe=red!50!black,fonttitle=\bfseries,
+	title={Atenção#1},sharp corners,boxrule=0.6pt,left=6pt,right=6pt}
+\newtcolorbox{dareferencia}[1][]{colback=orange!5,colframe=orange!60!black,fonttitle=\bfseries,
+	title={De onde vem#1},sharp corners,boxrule=0.6pt,left=6pt,right=6pt}
+
+% ------------------------------------------------------------------ código
+\lstdefinestyle{py}{language=Python,basicstyle=\ttfamily\footnotesize,
+	keywordstyle=\color{blue!60!black}\bfseries,commentstyle=\color{green!45!black},
+	stringstyle=\color{red!55!black},showstringspaces=false,breaklines=true,
+	frame=single,rulecolor=\color{black!25},backgroundcolor=\color{black!2},
+	numbers=left,numberstyle=\tiny\color{black!50},xleftmargin=1.6em,framexleftmargin=1.4em,
+	columns=fullflexible,keepspaces=true}
+\lstset{style=py}
+
+% ------------------------------------------------------------------ notação
+\newcommand{\N}{\mathcal{N}}
+\newcommand{\Ga}{\operatorname{Gamma}}
+\newcommand{\St}{\operatorname{St}}
+\newcommand{\KL}{\operatorname{KL}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\bu}{\mathbf{u}}
+\newcommand{\bff}{\mathbf{f}}
+\newcommand{\by}{\mathbf{y}}
+\newcommand{\Kmm}{\mathbf{K}_{MM}}
+\newcommand{\Kmn}{\mathbf{K}_{MN}}
+\newcommand{\Knm}{\mathbf{K}_{NM}}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+
+\title{\textbf{Modelo 1: GP esparso com ruído Student-\textit{t}}\\[2pt]
+	\large Conceitos, referências, fluxo e implementação sobre a \code{serie} do repositório \code{usgs_streamflow}}
+\author{Alisson Ursulino\\ \small Aprendizagem de Máquina Probabilística --- MDCC/UFC, 2026.2}
+\date{\today}
+
+\begin{document}
+	\maketitle
+	
+	\begin{abstract}
+		\noindent Este documento descreve o Modelo~1 do trabalho: um processo Gaussiano (GP) no tempo, com pontos de indução e verossimilhança Student-\textit{t}, ajustado estação por estação. O modelo entrega três coisas a partir da mesma posterior: \emph{reconstrução} de dias faltantes, \emph{forecast} a partir de uma origem e um \emph{escore de anomalia} por dia. O texto explica cada conceito antes da equação, diz exatamente o que é tirado de cada referência e o que é adaptação do grupo, e termina com o código completo que lê a tabela \code{serie} e produz as saídas \code{resultados.parquet} e \code{forecast.parquet} no formato que \code{src/evaluation.py} espera. O código foi executado de ponta a ponta com dados sintéticos no formato da \code{serie}; os números apresentados como exemplo servem apenas para mostrar o formato.
+	\end{abstract}
+	
+	\tableofcontents
+	\newpage
+	
+	% =====================================================================
+	\section{O modelo em uma página}
+	\label{sec:visao}
+	
+	Para cada estação, olhamos a vazão padronizada $y$ como uma função do tempo $t$ mais um ruído:
+	\begin{equation}
+		y_i = f(t_i) + \varepsilon_i .
+	\end{equation}
+	\begin{itemize}
+		\item $f(t)$ é a \textbf{vazão ``típica''} daquele dia: o ciclo anual, a tendência lenta e as variações de curto prazo. Não sabemos $f$; colocamos sobre ela um \textbf{GP}, que é uma distribuição de probabilidade sobre funções.
+		\item $\varepsilon_i$ é o que $f$ não explica. Em vez de supor ruído Gaussiano, supomos ruído \textbf{Student-\textit{t}}, que aceita de vez em quando um valor muito longe de $f$ sem distorcer o ajuste. Esses valores longe são justamente os candidatos a anomalia.
+	\end{itemize}
+	
+	Três ideias fazem o modelo funcionar na prática:
+	\begin{enumerate}
+		\item \textbf{Peso por dia ($\tau_i$).} A Student-\textit{t} é escrita como uma Gaussiana cuja precisão $\tau_i$ varia de dia para dia. Um dia ``normal'' recebe $\E[\tau_i]\approx 1$; um dia estranho recebe $\E[\tau_i]\ll 1$ e quase não puxa a curva. O escore de anomalia é $1/\E[\tau_i]$. \emph{(Mattos, 2017; Kuss, 2006.)}
+		\item \textbf{Resumo da curva em $M$ pontos ($\bu$).} Um GP exato custa $O(N^3)$; com cerca de 3.500 dias de treino por estação, isso é caro para 200 estações e muitos reajustes. Resumimos $f$ pelos seus valores $\bu$ em $M\ll N$ instantes (pontos de indução) e aprendemos uma distribuição $q(\bu)$. \emph{(Titsias, 2009; Hensman et al., 2013.)}
+		\item \textbf{Duas etapas.} Na \emph{Etapa A}, aprendemos o formato do kernel e o nível de ruído só com o treino. Na \emph{Etapa B}, com esses parâmetros congelados, reajustamos apenas $q(\bu)$ e $q(\tau)$ usando os dias visíveis permitidos (até o fim do bloco avaliado, ou até a origem do forecast). É a Etapa B que gera reconstrução, forecast e escore. \emph{(Adaptação do grupo.)}
+	\end{enumerate}
+	
+	\begin{figure}[h]
+		\centering
+		\begin{tikzpicture}[
+			box/.style={draw,rounded corners=2pt,align=center,font=\small,minimum height=1.0cm,text width=3.1cm,fill=#1},
+			box/.default=white, arr/.style={-{Stealth[length=2.2mm]},thick}]
+			\node[box=black!5] (dados) {\textbf{\code{serie}}\\ uma estação\\ (\code{t}, \code{y}, \code{visivel}, \code{split})};
+			\node[box=blue!8,right=0.8cm of dados] (A) {\textbf{Etapa A}\\ ajusta $\theta$, $\sigma^2$, $\mathbf Z$, $q(\bu)$, $q(\tau)$\\ só no \code{treino}};
+			\node[box=orange!10,right=0.8cm of A] (val) {\textbf{Seleção}\\ $\nu$, $M$, kernel\\ pela \code{validacao}};
+			\node[box=green!8,below=1.2cm of A] (B1) {\textbf{Etapa B (blocos)}\\ $\theta$ congelado; refaz $q(\bu)$, $q(\tau)$ com contexto até o fim do bloco};
+			\node[box=green!8,below=1.2cm of val] (B2) {\textbf{Etapa B (forecast)}\\ refaz $q(\bu)$, $q(\tau)$ com contexto até a origem};
+			\node[box=black!5,below=1.2cm of dados] (out) {\textbf{saídas}\\ \code{media}, \code{q025}, \code{q975}, \code{escore}; forecast por $(o,h)$};
+			\node[box=red!7,below=1.0cm of out] (cal) {\textbf{Calibração}\\ limiar de alerta e fatores conformais};
+			\node[box=red!12,right=0.8cm of cal] (te) {\textbf{Teste}\\ métricas, uma vez};
+			\draw[arr] (dados)--(A); \draw[arr] (A)--(val); \draw[arr] (val.east) -- ++(0.35,0) |- ($(B1.north)+(0,0.55)$) -- (B1.north);
+			\draw[arr] ($(val.east)+(0.35,0)$) |- ($(B2.north)+(0,0.55)$) -- (B2.north);
+			\draw[arr] (B1)--(out); \draw[arr] (B2.south) |- ($(out.south)+(0,-0.35)$) -- (out.south);
+			\draw[arr] (out)--(cal); \draw[arr] (cal)--(te);
+		\end{tikzpicture}
+		\caption{Fluxo do Modelo~1. Os parâmetros do modelo ($\theta$, $\sigma^2$) só são aprendidos no treino; tudo o que vem depois os reutiliza congelados.}
+		\label{fig:fluxo}
+	\end{figure}
+	
+	% =====================================================================
+	\section{Os dados que o modelo recebe}
+	\label{sec:dados}
+	
+	\subsection{A tabela \texttt{serie}}
+	
+	Todos os modelos leem a mesma tabela, uma linha por (estação, dia). O Modelo~1 usa só seis colunas:
+	
+	\begin{center}
+		\small
+		\begin{tabular}{>{\ttfamily}l p{11cm}}
+			\toprule
+			\normalfont\textbf{coluna} & \textbf{uso no Modelo 1}\\
+			\midrule
+			sensor\_id & escolhe a estação (um GP por estação)\\
+			t & dia como inteiro: $t=0$ em 2010-01-01; vira a entrada do GP, em anos ($t/365{,}25$)\\
+			y & vazão em $\log(1+\cdot)$, padronizada com média e desvio do treino; é o alvo\\
+			visivel & 1 se o modelo pode ler aquele valor; só esses dias entram no ajuste e no contexto\\
+			split & bloco: \code{treino}, \code{validacao}, \code{calibracao}, \code{teste}\\
+			escondido\_aval & 1 nos dias escondidos para avaliar a reconstrução; o valor verdadeiro só é usado nas métricas\\
+			\bottomrule
+		\end{tabular}
+	\end{center}
+	
+	As colunas \code{anomalia}, \code{aprovacao} e \code{qualificador} \textbf{nunca} entram no modelo: são só para avaliar a detecção.
+	
+	Os blocos têm as mesmas datas para todas as estações:
+	
+	\begin{center}
+		\small
+		\begin{tabular}{lccc}
+			\toprule
+			bloco & período & \code{t} & papel no Modelo 1\\
+			\midrule
+			\code{treino} & 2010-01-01 a 2019-08-07 & 0--3505 & Etapa A: aprende $\theta$, $\sigma^2$\\
+			\code{validacao} & 2019-08-08 a 2021-12-31 & 3506--4382 & escolhe $\nu$, $M$, kernel\\
+			\code{calibracao} & 2022-01-01 a 2023-08-07 & 4383--4966 & limiar de alerta e conformal\\
+			\code{teste} & 2023-08-08 a 2025-12-31 & 4967--5843 & mede, uma vez\\
+			\bottomrule
+		\end{tabular}
+	\end{center}
+	
+	Um trecho ilustrativo de uma estação na virada treino/validação (valores inventados, só para mostrar o formato):
+	
+	\begin{center}
+		\scriptsize\setlength{\tabcolsep}{3.5pt}
+		\begin{tabular}{>{\ttfamily}l r l l r c c l}
+			\toprule
+			\normalfont sensor\_id & t & data & split & y & visivel & escondido\_aval & o que o modelo faz\\
+			\midrule
+			USGS-11532500 & 3504 & 2019-08-06 & treino & $-0{,}41$ & 1 & 0 & ajusta (Etapa A)\\
+			USGS-11532500 & 3505 & 2019-08-07 & treino & NaN & 0 & 0 & prevê; sem escore\\
+			USGS-11532500 & 3506 & 2019-08-08 & validacao & $-0{,}44$ & 1 & 0 & contexto na Etapa B; recebe escore\\
+			USGS-11532500 & 3507 & 2019-08-09 & validacao & ($-0{,}45$) & 0 & 1 & prevê sem ler; compara depois\\
+			USGS-11532500 & 3508 & 2019-08-10 & validacao & $2{,}90$ & 1 & 0 & contexto; escore alto (pico?)\\
+			\bottomrule
+		\end{tabular}
+	\end{center}
+	
+	O valor entre parênteses existe na tabela, mas o modelo não pode lê-lo: \code{visivel = 0}.
+	
+	\subsection{O que o modelo recebe, em termos de vetores}
+	
+	Para uma estação, \code{gp_inputs(serie, sid)} (ou \code{gp_arrays(entradas, sid)}) devolve pares $(t,y)$ \emph{sem NaN}:
+	\begin{itemize}
+		\item \code{t_train}, \code{y_train}: dias visíveis do treino (cerca de 3.300 a 3.500). Entram na Etapa A.
+		\item \code{splits[b]["t_visible"]}, \code{["y_visible"]}: dias visíveis do bloco $b$. Podem entrar no contexto da Etapa B.
+		\item \code{splits[b]["t_hidden"]}, \code{["y_hidden"]}: dias escondidos e o valor verdadeiro. \textbf{Só} para medir.
+		\item \code{splits[b]["t_all"]}: todos os dias do bloco, inclusive faltantes. É onde se prevê.
+	\end{itemize}
+	
+	\begin{atencao}[: \code{t_context}]
+		\code{gp_inputs} também devolve \code{t_context}, com os dias visíveis de \emph{todos} os blocos. Usá-lo inteiro ao avaliar a validação ou a calibração deixa o modelo ler dias de blocos posteriores. Neste documento o contexto é sempre cortado: até o fim do bloco avaliado (reconstrução e escore) ou até a origem (forecast). O código da \cref{sec:codigo} monta esse corte direto da \code{serie}.
+	\end{atencao}
+	
+	% =====================================================================
+	\section{Conceitos}
+	\label{sec:conceitos}
+	
+	\subsection{Processo Gaussiano: uma distribuição sobre curvas}
+	
+	\begin{intuicao}
+		Antes de ver os dados, não sabemos a forma da curva de vazão, mas sabemos coisas sobre ela: ela se repete a cada ano, muda devagar de um ano para outro e, em escala de dias, é contínua. Um GP transforma essas crenças numa distribuição de probabilidade sobre curvas. Depois de ver os dados, ficamos só com as curvas compatíveis com eles, e a dispersão entre essas curvas é a nossa incerteza.
+	\end{intuicao}
+	
+	Um GP é definido por uma média (aqui, zero, porque $y$ está padronizado) e por um \textbf{kernel} $k(t,t')$, que diz o quanto $f(t)$ e $f(t')$ se parecem:
+	\begin{equation}
+		f \sim \mathcal{GP}\big(0,\,k_\theta(t,t')\big)
+		\quad\Longleftrightarrow\quad
+		\big(f(t_1),\dots,f(t_N)\big) \sim \N(\mathbf 0,\mathbf K_{NN}),\;\; [\mathbf K_{NN}]_{ij}=k_\theta(t_i,t_j).
+	\end{equation}
+	Os números dentro do kernel ($\theta$: escalas de tempo e amplitudes) são os \textbf{hiperparâmetros}. Eles são aprendidos na Etapa A.
+	
+	\subsection{O kernel para vazão diária}
+	\label{sec:kernel}
+	
+	O kernel é uma soma de peças. Cada peça descreve um tipo de variação; somar kernels equivale a somar funções independentes. Com $t$ em anos:
+	\begin{equation}
+		k_\theta(t,t') =
+		\underbrace{s_1^2\,k_{\text{per}}(t,t';\,p{=}1,\ell_p)\;k_{\text{RBF}}(t,t';\,\ell_d)}_{\text{ciclo anual que muda devagar}}
+		\;+\; \underbrace{s_2^2\,k_{\text{RBF}}(t,t';\,\ell_{\text{tend}})}_{\text{tendência}}
+		\;+\; \underbrace{s_3^2\,k_{\text{Mat}3/2}(t,t';\,\ell_{c})}_{\text{curto prazo (proposta)}} ,
+		\label{eq:kernel}
+	\end{equation}
+	com
+	\begin{gather*}
+		k_{\text{per}} = \exp\!\Big(-\tfrac{2\sin^2(\pi|t-t'|/p)}{\ell_p^2}\Big),\qquad
+		k_{\text{RBF}} = \exp\!\Big(-\tfrac{(t-t')^2}{2\ell^2}\Big),\\
+		k_{\text{Mat}3/2} = \Big(1+\tfrac{\sqrt3|t-t'|}{\ell_c}\Big)\exp\!\Big(-\tfrac{\sqrt3|t-t'|}{\ell_c}\Big).
+	\end{gather*}
+	
+	\begin{itemize}
+		\item \textbf{Periódico $\times$ RBF.} O periódico, com período $p=1$ ano \emph{fixo}, diz que 15 de março se parece com 15 de março de outros anos. Multiplicar por um RBF de escala $\ell_d$ (alguns anos) deixa o formato da cheia anual mudar aos poucos: anos próximos se parecem mais que anos distantes.
+		\item \textbf{RBF de tendência.} Escala longa ($\ell_{\text{tend}}$ de vários anos): mudanças lentas do nível, como anos secos ou regulação.
+		\item \textbf{Matérn 3/2 de curto prazo.} Escala de dias a semanas: o rio de hoje se parece com o de ontem. O README tem só as duas primeiras peças; esta terceira é proposta deste documento (ver \cref{sec:decisoes}).
+	\end{itemize}
+	
+	\begin{atencao}[: por que a peça de curto prazo importa]
+		Sem ela, $f$ só representa a ``climatologia suavizada'' de cada estação, e toda a variação de um dia para o outro vai para o ruído. Na prática: (i) um dia escondido seria reconstruído pela média sazonal, e não pelos vizinhos; (ii) o forecast de $h=1$ não aproveitaria o valor de ontem. Com isso, o modelo dificilmente supera a persistência em $h=1$ (RMSE 0{,}29 no teste, segundo o README).
+	\end{atencao}
+	
+	\subsection{Ruído Student-\textit{t} como mistura de Gaussianas}
+	\label{sec:studentt}
+	
+	\begin{intuicao}
+		Com ruído Gaussiano, um único dia com leitura absurda (gelo no sensor, por exemplo) puxa a curva inteira na direção dele, porque a Gaussiana considera esse desvio quase impossível e ``prefere'' mover $f$. A Student-\textit{t} tem caudas pesadas: aceita alguns desvios grandes sem mover $f$. O truque para trabalhar com ela é dar a cada dia sua própria precisão $\tau_i$. Dias normais têm $\tau_i\approx 1$; um dia estranho ganha $\tau_i$ pequeno, isto é, uma variância de ruído grande só para ele. Assim ele quase não puxa a curva.
+	\end{intuicao}
+	
+	O modelo de observação é
+	\begin{equation}
+		y_i \mid f_i,\tau_i \sim \N\!\Big(f_i,\;\frac{\sigma^2}{\tau_i}\Big),\qquad
+		\tau_i \sim \Ga\!\Big(\frac\nu2,\frac\nu2\Big)\quad(\text{forma, taxa}),
+		\label{eq:mistura}
+	\end{equation}
+	e, integrando $\tau_i$,
+	\begin{equation}
+		p(y_i\mid f_i)=\int \N\!\Big(y_i\,\Big|\,f_i,\frac{\sigma^2}{\tau_i}\Big)\Ga\!\Big(\tau_i\,\Big|\,\frac\nu2,\frac\nu2\Big)\,d\tau_i
+		= \St\big(y_i\mid f_i,\sigma^2,\nu\big).
+	\end{equation}
+	
+	\begin{itemize}
+		\item $\sigma$ é a escala do ruído típico (aprendida na Etapa A).
+		\item $\nu$ (graus de liberdade) controla o peso das caudas: $\nu$ pequeno (3--5) tolera muitos desvios grandes; $\nu\to\infty$ volta à Gaussiana. Usamos $\nu>2$ para o ruído ter variância finita. Aqui $\nu$ é \emph{escolhido na validação} entre poucos candidatos, não aprendido.
+		\item $\E[\tau_i]=1$ a priori: sem ver o dado, todo dia tem peso 1.
+	\end{itemize}
+	
+	\begin{dareferencia}[: a mistura]
+		Mattos (2017, Seção~4.1.1, Eqs.~4.4--4.8) escreve exatamente essa mistura, com $\tau_i\sim\Ga(\alpha,\beta)$ e $y_i\mid f_i,\tau_i\sim\N(f_i,\tau_i^{-1})$, seguindo Kuss (2006) e Tipping \& Lawrence (2005). As duas parametrizações são a mesma: $\nu=2\alpha$ e $\sigma^2=\beta/\alpha$ (a precisão da tese é $\tau_i/\sigma^2$ na nossa notação). Separamos $\sigma^2$ de $\tau_i$ para que $\tau_i$ seja adimensional: ``1'' significa peso normal em qualquer estação.
+	\end{dareferencia}
+	
+	\subsection{Por que inferência variacional}
+	
+	Com ruído Gaussiano, a posterior de $f$ tem fórmula fechada. Com a Student-\textit{t}, não tem. A inferência variacional troca a posterior exata, que não sabemos calcular, por uma distribuição $q$ de forma simples, escolhida para ficar o mais perto possível dela. ``Perto'' é medido pela divergência KL. Minimizar essa KL é o mesmo que \textbf{maximizar o ELBO} (\textit{evidence lower bound}):
+	\begin{equation}
+		\log p(\by) \;\ge\; \mathcal L(q) \;=\; \E_q\big[\log p(\by\mid\text{latentes})\big] \;-\; \KL\big(q(\text{latentes})\,\|\,p(\text{latentes})\big).
+	\end{equation}
+	
+	\begin{intuicao}
+		O ELBO tem duas forças. O primeiro termo premia $q$ por explicar bem os dados. O segundo pune $q$ por se afastar do que se acreditava antes (a priori). O ELBO também serve para aprender $\theta$ e $\sigma^2$: os hiperparâmetros que dão ELBO maior explicam melhor os dados sem complicar demais.
+	\end{intuicao}
+	
+	\subsection{Pontos de indução e \texorpdfstring{$q(\bu)$}{q(u)}}
+	\label{sec:inducao}
+	
+	\begin{intuicao}
+		Em vez de guardar a curva $f$ nos 3.500 dias, guardamos seus valores $\bu$ em $M$ instantes $\mathbf Z=(z_1,\dots,z_M)$ espalhados no tempo, por exemplo um a cada 10 dias. Entre esses instantes, o GP preenche a curva com o próprio kernel. Toda a incerteza sobre $f$ fica resumida numa Gaussiana $q(\bu)=\N(\mathbf m,\mathbf S)$: $\mathbf m$ é o ``valor mais provável'' da curva nos pontos de indução e $\mathbf S$ a incerteza sobre eles.
+	\end{intuicao}
+	
+	Formalmente, $\bu=f(\mathbf Z)$, com $p(\bu)=\N(\mathbf 0,\Kmm)$. Dado $\bu$, o valor da curva num dia qualquer é Gaussiano, com $\mathbf a_i=\Kmm^{-1}\mathbf k_{Mi}$:
+	\begin{equation}
+		p(f_i\mid\bu)=\N\big(\mathbf a_i^\top\bu,\; k_{ii}-\mathbf k_{Mi}^\top\Kmm^{-1}\mathbf k_{Mi}\big).
+	\end{equation}
+	Combinando com $q(\bu)=\N(\mathbf m,\mathbf S)$, a curva em cada dia fica com distribuição
+	\begin{equation}
+		q(f_i)=\N(\mu_i,s_i^2),\qquad
+		\mu_i=\mathbf a_i^\top\mathbf m,\qquad
+		s_i^2 = k_{ii}-\mathbf k_{Mi}^\top\Kmm^{-1}\mathbf k_{Mi}+\mathbf a_i^\top\mathbf S\,\mathbf a_i .
+		\label{eq:qf}
+	\end{equation}
+	Essa mesma fórmula vale para \emph{qualquer} $t$: um dia de treino, um dia faltante ou um dia futuro. É ela que faz a reconstrução e o forecast.
+	
+	Dois pontos conceituais:
+	\begin{itemize}
+		\item \textbf{$\mathbf Z$ não é parâmetro do modelo.} Os pontos de indução fazem parte da \emph{aproximação}, não da crença sobre a vazão (Titsias, 2009). Por isso podemos reposicioná-los na Etapa B, por exemplo para cobrir o período de teste, sem mudar o modelo.
+		\item \textbf{Custo.} Calcular \cref{eq:qf} para $N$ dias custa $O(NM^2)$ em vez de $O(N^3)$. O ELBO vira uma soma sobre dias, o que permite minibatch (Hensman et al., 2013).
+	\end{itemize}
+	
+	\begin{dareferencia}[: $q(\bu)$ explícito]
+		Titsias (2009) introduz os pontos de indução como variáveis variacionais e otimiza $q(\bu)$ em forma fechada (bound ``colapsado''). Hensman et al. (2013, Seção~3.2, Eq.~4) mantêm $q(\bu)=\N(\mathbf m,\mathbf S)$ \emph{explícito}. Com isso, o ELBO vira uma soma de termos por dia, que aceita minibatch e verossimilhanças não Gaussianas (Seção~3.4). A tese de Mattos (Seção~4.1.1) usa um GP \emph{completo}, com $q(\bff)=\N(\mathbf m,\mathbf A)$ sobre todos os $N$ dias e sem pontos de indução. Trocar $q(\bff)$ por $q(\bu)$ é a primeira adaptação do grupo.
+	\end{dareferencia}
+	
+	\subsection{O ELBO completo do Modelo 1}
+	\label{sec:elbo}
+	
+	As variáveis latentes são $\bu$ (a curva) e $\boldsymbol\tau$ (os pesos). A aproximação é
+	\begin{equation}
+		q(\bff,\bu,\boldsymbol\tau) = p(\bff\mid\bu)\,q(\bu)\,\prod_{i=1}^N q(\tau_i),
+		\qquad q(\bu)=\N(\mathbf m,\mathbf S),\qquad q(\tau_i)=\Ga(\hat\alpha,\hat\beta_i),
+	\end{equation}
+	e o ELBO é
+	\begin{equation}
+		\boxed{\;
+			\mathcal L = \sum_{i=1}^N \Big\{ \E_{q(f_i)q(\tau_i)}\Big[\log\N\Big(y_i\,\Big|\,f_i,\tfrac{\sigma^2}{\tau_i}\Big)\Big] - \KL\big(q(\tau_i)\,\|\,p(\tau_i)\big)\Big\}
+			\;-\;\KL\big(q(\bu)\,\|\,p(\bu)\big). \;}
+		\label{eq:elbo}
+	\end{equation}
+	\begin{itemize}
+		\item O \textbf{primeiro termo} mede o quanto a curva explica cada dia, já considerando o peso daquele dia.
+		\item $\KL(q(\tau_i)\|p(\tau_i))$ impede que o modelo declare qualquer dia como outlier de graça: baixar $\tau_i$ custa.
+		\item $\KL(q(\bu)\|p(\bu))$ impede que a curva fique mais complicada do que o kernel permite.
+	\end{itemize}
+	
+	O valor esperado tem forma fechada. Definindo o \textbf{resíduo padronizado}
+	\begin{equation}
+		r_i = \frac{(y_i-\mu_i)^2 + s_i^2}{\sigma^2},
+		\label{eq:residuo}
+	\end{equation}
+	obtém-se
+	\begin{equation}
+		\E_{q(f_i)q(\tau_i)}\Big[\log\N\Big(y_i\,\Big|\,f_i,\tfrac{\sigma^2}{\tau_i}\Big)\Big]
+		= -\tfrac12\log(2\pi\sigma^2) + \tfrac12\E[\log\tau_i] - \tfrac12\E[\tau_i]\,r_i .
+		\label{eq:ell}
+	\end{equation}
+	Note que $r_i$ inclui $s_i^2$: quando o modelo está incerto sobre a curva naquele dia, o desvio ``conta menos''.
+	
+	\subsection{\texorpdfstring{$q(\tau_i)$}{q(tau)} em forma fechada: o peso de cada dia}
+	\label{sec:qtau}
+	
+	Fixando $q(\bu)$, o $q(\tau_i)$ que maximiza \cref{eq:elbo} sai direto: o expoente de $q(\tau_i)$ é a soma do log da priori com o valor esperado do log da verossimilhança, e os dois são do tipo $(\text{algo})\log\tau_i - (\text{algo})\,\tau_i$. Logo, $q(\tau_i)$ é uma Gamma:
+	\begin{equation}
+		q^\star(\tau_i)=\Ga\Big(\underbrace{\tfrac{\nu+1}{2}}_{\hat\alpha},\;\underbrace{\tfrac{\nu}{2}+\tfrac{r_i}{2}}_{\hat\beta_i}\Big),
+		\qquad
+		\boxed{\;\E[\tau_i]=\frac{\nu+1}{\nu+r_i}\;},
+		\qquad
+		\E[\log\tau_i]=\psi(\hat\alpha)-\log\hat\beta_i .
+		\label{eq:qtau}
+	\end{equation}
+	
+	\begin{intuicao}
+		$\E[\tau_i]$ é o \textbf{peso} do dia $i$ no ajuste. Se o dia cai onde a curva espera ($r_i\approx1$), o peso é $\approx1$. Se cai longe ($r_i\gg\nu$), o peso cai como $\nu/r_i$ e o dia quase não influencia a curva. A Gaussiana dá peso 1 a todos os dias, inclusive aos absurdos (\cref{fig:peso}).
+	\end{intuicao}
+	
+	\begin{figure}[h]
+		\centering
+		\begin{tikzpicture}
+			\begin{axis}[width=10cm,height=5.2cm,xmin=0,xmax=40,ymin=0,ymax=1.35,
+				xlabel={resíduo padronizado $r_i$},ylabel={peso $\E[\tau_i]$},
+				legend style={font=\footnotesize,draw=none,fill=none},legend pos=north east,
+				tick label style={font=\footnotesize},label style={font=\small},samples=200,domain=0:40]
+				\addplot[thick,red!70!black] {(2+1)/(2+x)}; \addlegendentry{$\nu=2$}
+				\addplot[thick,blue!70!black] {(4+1)/(4+x)}; \addlegendentry{$\nu=4$}
+				\addplot[thick,green!50!black] {(10+1)/(10+x)}; \addlegendentry{$\nu=10$}
+				\addplot[thick,dashed,black!60] {1}; \addlegendentry{Gaussiana}
+			\end{axis}
+		\end{tikzpicture}
+		\caption{Peso de cada dia no ajuste em função do resíduo, \cref{eq:qtau}.}
+		\label{fig:peso}
+	\end{figure}
+	
+	\begin{nocodigo}
+		Na Etapa A, \code{student_t_elbo_terms} calcula $\hat\beta_i$ a cada passo e o trata como constante (\code{.detach()}). Isso é correto: como $q(\tau_i)$ está no seu ótimo, a derivada do ELBO em relação a $\hat\beta_i$ é zero, e o gradiente em relação aos outros parâmetros não muda.
+	\end{nocodigo}
+	
+	\begin{dareferencia}[: $q(\tau)$ Gamma e o peso $a_i/b_i$]
+		Mattos (2017, Eq.~4.9) usa a mesma família: $q(\boldsymbol\tau)=\prod_i\Ga(\tau_i\mid a_i,b_i)$. Na tese, $a_i$ e $b_i$ são otimizados junto com os hiperparâmetros, por gradiente (em estilo EM, seguindo Kuss, 2006). Aqui usamos a atualização ótima em forma fechada, a mesma de Tipping \& Lawrence (2005): no ótimo, as duas maneiras dão o mesmo $q(\tau)$, e a forma fechada é mais simples e estável.
+	\end{dareferencia}
+	
+	\subsection{\texorpdfstring{$q(\bu)$}{q(u)} em forma fechada quando os pesos estão fixos}
+	\label{sec:qu}
+	
+	Fixando os pesos $w_i=\E[\tau_i]$, a parte de \cref{eq:elbo} que depende de $\bu$ é a de uma regressão Gaussiana em que cada dia tem sua própria precisão $\lambda_i=w_i/\sigma^2$. O $q(\bu)$ ótimo é Gaussiano, com
+	\begin{equation}
+		\begin{gathered}
+			\boldsymbol\Lambda=\operatorname{diag}(\lambda_i),\qquad
+			\mathbf B=\Kmm+\Kmn\boldsymbol\Lambda\Knm,\\[2pt]
+			\boxed{\;\mathbf S=\Kmm\mathbf B^{-1}\Kmm,\qquad \mathbf m=\Kmm\mathbf B^{-1}\Kmn\boldsymbol\Lambda\,\by\;}.
+		\end{gathered}
+		\label{eq:qu}
+	\end{equation}
+	É a forma do ótimo de $q(\bu)$ em Hensman et al.\ (2013, Seção~3.2) para ruído Gaussiano, com a precisão $\beta$ trocada por uma precisão $\lambda_i$ por dia.
+	
+	\begin{intuicao}
+		\Cref{eq:qtau,eq:qu} se alimentam uma da outra: com os pesos, ajustamos a curva; com a curva, recalculamos os pesos. Alternar as duas é \textbf{subida coordenada}, e cada passo nunca diminui o ELBO. Em geral, de 10 a 30 voltas bastam. Isso é rápido: não há gradiente e cada volta custa $O(NM^2)$. É assim que fazemos a Etapa B, quando $\theta$ e $\sigma^2$ já estão congelados.
+	\end{intuicao}
+	
+	\begin{dareferencia}[: ligação com a preditiva da tese]
+		A preditiva do GP-tVB na tese (Mattos, 2017, Eq.~4.11) é a de um GP com ruído heteroscedástico $\boldsymbol\Sigma=\operatorname{diag}(b_i/a_i)$, ou seja, cada dia com variância $1/\E[\tau_i]$. \Cref{eq:qu} faz o mesmo ($\sigma^2/w_i$ por dia), só que na versão esparsa.
+	\end{dareferencia}
+	
+	\subsection{Previsão: média, intervalo e densidade preditiva}
+	\label{sec:pred}
+	
+	Num dia $t_\ast$ (escondido, faltante ou futuro), \cref{eq:qf} dá $q(f_\ast)=\N(\mu_\ast,s_\ast^2)$. Para prever o \emph{valor observado}, somamos o ruído Student-\textit{t}. Como não vimos $y_\ast$, o peso desse dia é desconhecido e vale a priori:
+	\begin{equation}
+		p(y_\ast\mid\text{dados})\approx\int \St(y_\ast\mid f_\ast,\sigma^2,\nu)\,\N(f_\ast\mid\mu_\ast,s_\ast^2)\,df_\ast .
+	\end{equation}
+	Essa integral não tem forma fechada, então usamos Monte Carlo com $S$ amostras ($S=1000$):
+	\begin{enumerate}
+		\item sortear $f_\ast^{(s)}\sim\N(\mu_\ast,s_\ast^2)$ e $\epsilon^{(s)}\sim\St(0,\sigma^2,\nu)$, e fazer $y_\ast^{(s)}=f_\ast^{(s)}+\epsilon^{(s)}$;
+		\item \code{media} $=\mu_\ast$ (média da preditiva, para $\nu>1$); \code{q025}, \code{q975} = quantis 2,5\% e 97,5\% de $\{y_\ast^{(s)}\}$;
+		\item na avaliação, com o valor verdadeiro $y_\ast$: $\log p(y_\ast)\approx\log\frac1S\sum_s \St(y_\ast\mid f_\ast^{(s)},\sigma^2,\nu)$. O NLPD é a média de $-\log p(y_\ast)$.
+	\end{enumerate}
+	
+	\begin{dareferencia}[: preditiva por amostragem]
+		Saul et al.\ (2016, Seção~3.2) calculam a preditiva de verossimilhanças não Gaussianas da mesma forma: integram $q(f_\ast)$ contra a verossimilhança por quadratura ou Monte Carlo. Na tese, a preditiva (Eq.~4.11) é a de $f_\ast$; a soma do ruído Student-\textit{t} para obter o intervalo de $y_\ast$ é decisão nossa.
+	\end{dareferencia}
+	
+	\subsection{O escore de anomalia}
+	\label{sec:escore}
+	
+	Para cada dia \emph{visível} $i$ do contexto, depois da subida coordenada,
+	\begin{equation}
+		\boxed{\;\text{escore}_i=\frac{1}{\E[\tau_i]}=\frac{\nu+r_i}{\nu+1}\;}
+		\label{eq:escore}
+	\end{equation}
+	\begin{itemize}
+		\item Valor típico $\approx1$; o mínimo é $\nu/(\nu+1)$. Valores de 10 ou 20 indicam um dia muito fora do que a curva espera.
+		\item \textbf{Só existe nos dias visíveis.} Num dia faltante, escondido ou futuro não há $y$, logo não há $r_i$: o escore fica NaN (como define o README).
+		\item O dia avaliado está no contexto. Isso não é vazamento: o valor desse dia é visível, e a Student-\textit{t} faz justamente com que um dia estranho não consiga puxar a curva para perto de si. É o mesmo uso da tese, em que os pesos são calculados nos dados do ajuste.
+	\end{itemize}
+	
+	\begin{dareferencia}[: detecção pela razão $a_i/b_i$]
+		Mattos et al.\ (2017, Seções~4 e 5.1) e Mattos (2017, Seção~4.5.1) detectam outliers ordenando a razão $a_i/b_i=\E[\tau_i]$ e pegando os menores valores. \Cref{eq:escore} é o inverso dessa razão: a ordenação é a mesma, só invertida para que ``maior = mais anômalo''. O que é nosso: (i) aplicar o escore em blocos posteriores ao treino, com $\theta$ congelado (Etapa B); (ii) transformá-lo em alerta com um limiar fixado na calibração.
+	\end{dareferencia}
+	
+	\begin{atencao}[: o que o escore mede]
+		Escore alto significa ``inesperado para a curva'', não necessariamente ``erro de medição''. Uma cheia real e rápida também recebe escore alto. Por isso a precisão contra os rótulos da USGS deve ser lida como limite inferior, e é preciso inspecionar os maiores escores sem rótulo.
+	\end{atencao}
+	
+	% =====================================================================
+	\section{O que usamos de cada referência}
+	\label{sec:refs}
+	
+	\begin{center}
+		\small
+		\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{3.3cm}}
+			\toprule
+			\textbf{Referência} & \textbf{O que tiramos dela} & \textbf{Onde no modelo}\\
+			\midrule
+			Mattos (2017), tese, Seç.~4.1.1 (pp.~100--102) & Student-\textit{t} como mistura de Gaussianas com precisão Gamma por dia (Eqs.~4.4--4.8); $q(\tau)$ Gamma (Eq.~4.9); ELBO (Eq.~4.10); preditiva com ruído $\operatorname{diag}(b/a)$ (Eq.~4.11) & \cref{eq:mistura,eq:qtau,eq:qu}\\
+			Mattos et al.\ (2017), JPC, Seç.~4 e 5.1; tese, Seç.~4.5.1 & detecção de outliers por $a_i/b_i=\E[\tau_i]$ & escore, \cref{eq:escore}\\
+			Kuss (2006); Tipping \& Lawrence (2005) & origem do GP-tVB e da atualização variacional de $\tau$ (citadas pela tese; não estão no repositório) & \cref{eq:qtau}\\
+			Titsias (2009) & pontos de indução como variáveis variacionais; $\mathbf Z$ pertence à aproximação & \cref{sec:inducao}; reposicionar $\mathbf Z$ na Etapa B\\
+			Hensman, Fusi \& Lawrence (2013), Seç.~3.2--3.4 & $q(\bu)=\N(\mathbf m,\mathbf S)$ explícito; ELBO como soma por dia (Eq.~4); minibatch com fator $N/B$; verossimilhança não Gaussiana; forma do ótimo de $q(\bu)$ & \cref{eq:qf,eq:elbo,eq:qu}; Etapa A\\
+			Saul et al.\ (2016), Seç.~3.1--3.2 e 4 & alternativa: valor esperado da Student-\textit{t} por quadratura, sem $\tau$ (é o que faz a \code{StudentTLikelihood} do GPyTorch); preditiva por Monte Carlo; extensão heteroscedástica (fora do escopo) & \cref{sec:pred}; comparação\\
+			Gardner et al.\ (2018), GPyTorch & implementação do SVGP (\code{ApproximateGP}, \code{VariationalStrategy}) & Etapa A\\
+			Gneiting \& Raftery (2007) & interval score & avaliação\\
+			Shafer \& Vovk (2008); Gibbs \& Candès (2021) & conformal por split; ACI como alternativa para séries & calibração\\
+			\bottomrule
+		\end{tabularx}
+	\end{center}
+	
+	\subsection{O que é igual à tese e o que é adaptação}
+	
+	\begin{center}
+		\small
+		\begin{tabular}{p{3.3cm} p{5.3cm} p{5.6cm}}
+			\toprule
+			& \textbf{GP-tVB na tese (Mattos, 2017)} & \textbf{Modelo 1 (este trabalho)}\\
+			\midrule
+			Ruído & Student-\textit{t} via $\tau_i\sim\Ga$ & \textbf{igual}\\
+			$q(\tau)$ & Gamma por dia, $a_i,b_i$ por gradiente & Gamma por dia, forma fechada (mesmo ótimo)\\
+			Entrada do GP & regressores NARX ($y_{i-1},\dots$) & \textbf{tempo} $t$ (regressão robusta, como em Kuss, 2006)\\
+			Aproximação de $f$ & GP completo, $q(\bff)$, custo $O(N^3)$ & esparsa, $q(\bu)$ com $M$ pontos (Hensman, 2013)\\
+			Kernel & para identificação de sistemas & periódico$\times$RBF + RBF (+ Matérn 3/2)\\
+			$\nu$ & hiperparâmetro da Gamma & fixo por candidato, escolhido na validação\\
+			Uso & ajustar e prever por simulação & Etapa B: reconstrução, forecast e escore em blocos novos, sem vazamento\\
+			Intervalo & preditiva do modelo & preditiva Student-\textit{t} + fator conformal da calibração\\
+			\bottomrule
+		\end{tabular}
+	\end{center}
+	
+	\begin{atencao}[: arquivo da tese no repositório]
+		O PDF \code{references/Modelo 1, GP Student-t/Mattos (2017), tese ....pdf} é, na verdade, o artigo do ICLR 2016 (\textit{Recurrent Gaussian Processes}, arXiv:1511.06644), e não a tese. A tese está em \url{https://repositorio.ufc.br/handle/riufc/25604}. Vale trocar o arquivo.
+	\end{atencao}
+	
+	% =====================================================================
+	\section{O fluxo, passo a passo}
+	\label{sec:fluxo}
+	
+	\subsection{O que cada etapa pode ler}
+	
+	\begin{figure}[h]
+		\centering
+		\begin{tikzpicture}[x=1.0cm,y=0.75cm,font=\footnotesize]
+			\fill[blue!12] (0,0) rectangle (6,0.6);   \node at (3,0.3) {treino (0--3505)};
+			\fill[orange!18] (6,0) rectangle (7.5,0.6); \node at (6.75,0.3) {validação};
+			\fill[red!10] (7.5,0) rectangle (8.5,0.6); \node at (8,0.3) {calib.};
+			\fill[red!20] (8.5,0) rectangle (10,0.6); \node at (9.25,0.3) {teste};
+			% reconstruction of validacao
+			\draw[thick,green!45!black,{Bar}-{Bar}] (4.1,-0.6) -- (7.5,-0.6);
+			\node[anchor=west] at (10.1,-0.6) {Etapa B, bloco \code{validacao}};
+			\node[anchor=east,green!45!black] at (4.05,-0.6) {$L_{\text{ctx}}$};
+			% forecast origin
+			\draw[thick,purple,{Bar}-{Bar}] (3.6,-1.5) -- (6.6,-1.5);
+			\draw[purple,dashed] (6.6,-1.8) -- (6.6,0.8); \node[purple,above] at (6.6,0.8) {origem $o$};
+			\draw[-{Stealth},purple] (6.6,-1.5) -- (7.05,-1.5); \node[purple] at (7.25,-1.5) {$o{+}h$};
+			\node[anchor=west] at (10.1,-1.5) {Etapa B, forecast na origem $o$};
+			% stage A
+			\draw[thick,blue!60!black,{Bar}-{Bar}] (0,-2.4) -- (6,-2.4);
+			\node[anchor=west] at (10.1,-2.4) {Etapa A (e escore do treino)};
+		\end{tikzpicture}
+		\caption{Janela de contexto de cada etapa. Na Etapa B, o contexto vai de $L_{\text{ctx}}$ anos antes até o fim do bloco avaliado (reconstrução e escore) ou até a origem (forecast). Dias escondidos nunca entram.}
+		\label{fig:janelas}
+	\end{figure}
+	
+	\begin{center}
+		\small
+		\begin{tabular}{p{2.8cm} p{4.6cm} p{3.6cm} p{3.2cm}}
+			\toprule
+			\textbf{Etapa} & \textbf{ajusta} & \textbf{lê} & \textbf{nunca lê}\\
+			\midrule
+			A (treino) & $\theta$, $\sigma^2$, $\mathbf Z$, $q(\bu)$, $q(\tau)$ por gradiente & visíveis do treino & nada fora do treino\\
+			Seleção & escolhe $\nu$, $M$, kernel & métricas da validação & calibração, teste\\
+			B, bloco $b$ & só $q(\bu)$, $q(\tau)$, por \cref{eq:qtau,eq:qu} & visíveis de $[\text{início}_b-L_{\text{ctx}},\ \text{fim}_b]$ & escondidos; dias após $\text{fim}_b$\\
+			B, forecast & só $q(\bu)$, $q(\tau)$ & visíveis de $[o-L_{\text{ctx}},\ o]$ & qualquer dia após $o$\\
+			Calibração & limiar, fatores conformais & saídas da \code{calibracao} & teste\\
+			\bottomrule
+		\end{tabular}
+	\end{center}
+	
+	\subsection{Os passos}
+	
+	\paragraph{Passo 0 --- ler a base e a tarefa de forecast.} Igual para os três modelos: \code{serie}, \code{stats}, \code{alvos = forecast_targets(serie, ForecastConfig())}.
+	
+	\paragraph{Passo 1 --- separar uma estação.} \code{s = serie[serie.sensor_id == sid]}, ordenada por \code{t}. Converter \code{t} em anos dentro do modelo ($t/365{,}25$), para que o período seja 1.
+	
+	\paragraph{Passo 2 --- Etapa A (treino).} Inicializar $\mathbf Z$ com $M$ pontos igualmente espaçados no treino. Maximizar \cref{eq:elbo} com Adam sobre (parâmetros do kernel, $\sigma^2$, $\mathbf Z$, $\mathbf m$, $\mathbf S$), usando a fórmula fechada de $q(\tau)$ dentro de cada passo. Opcionalmente com minibatch: o termo de dados é multiplicado por $N/B$. O período fica fixo em 1 ano e $\nu$ fixo no valor do candidato.
+	
+	\paragraph{Passo 3 --- seleção na validação.} Para cada candidato $(\nu, M, \text{kernel})$: rodar a Etapa A e a Etapa B do bloco \code{validacao} e das origens de validação, e medir
+	\begin{itemize}
+		\item \textbf{imputação}: NLPD nos dias escondidos da validação;
+		\item \textbf{forecast}: interval score médio em $h\in\{1,7,30\}$ nas origens da validação.
+	\end{itemize}
+	Escolher pelo critério declarado \emph{antes} de rodar (\cref{sec:decisoes}). O mesmo $(\nu,M,\text{kernel})$ vale para todas as estações; $\theta$ e $\sigma^2$ continuam sendo de cada estação.
+	
+	\paragraph{Passo 4 --- Etapa B por bloco (reconstrução e escore).} Com $\theta$ e $\sigma^2$ congelados, para cada bloco $b$:
+	\begin{enumerate}
+		\item contexto = dias visíveis entre $\text{início}_b - L_{\text{ctx}}$ e $\text{fim}_b$ (no treino: o próprio treino);
+		\item reposicionar $\mathbf Z$ sobre a janela de contexto, com a mesma densidade da Etapa A (no treino: o $\mathbf Z$ da Etapa A);
+		\item alternar \cref{eq:qu,eq:qtau} até convergir;
+		\item prever (\cref{sec:pred}) em todos os dias do bloco: \code{media}, \code{q025}, \code{q975};
+		\item escore (\cref{eq:escore}) nos dias visíveis do bloco; \code{logp} nos escondidos, só para avaliação.
+	\end{enumerate}
+	
+	\paragraph{Passo 5 --- Etapa B por origem (forecast).} Para cada origem $o$ dos \code{alvos} da estação: contexto = visíveis em $[o-L_{\text{ctx}},o]$; $\mathbf Z$ sobre $[o-L_{\text{ctx}},o+h_{\max}]$; subida coordenada; prever em $t=o+h$.
+	
+	\paragraph{Passo 6 --- calibração.} Só com as saídas da \code{calibracao}:
+	\begin{itemize}
+		\item limiar de alerta: \code{threshold_from_calibration} (percentil 99 dos escores visíveis) e \code{add_alerts};
+		\item intervalos de reconstrução: \code{conformal_factor} e \code{apply_conformal};
+		\item intervalos de forecast, um fator por horizonte: \code{forecast_conformal_factors} e \code{apply_forecast_conformal}.
+	\end{itemize}
+	
+	\paragraph{Passo 7 --- teste, uma vez.} Ao lado da persistência e da climatologia:
+	\begin{itemize}
+		\item \code{reconstruction_metrics}, \code{detection_metrics}, \code{detection_by_group} e \code{forecast_metrics};
+		\item reportar separando \code{Approved} e \code{Provisional};
+		\item salvar \code{resultados.parquet} e \code{forecast.parquet} em \code{data/exports/<NOME>/modelo1_gp/}.
+	\end{itemize}
+	
+	\begin{intuicao}[: por que a janela $L_{\text{ctx}}$ e o reposicionamento de $\mathbf Z$]
+		Os pontos de indução da Etapa A cobrem só 2010--2019. Um dia de 2024 está muito longe deles: a correlação do kernel com esses pontos é pequena e a previsão voltaria para a média zero. Reposicionando $\mathbf Z$ sobre a janela de contexto (por exemplo, os últimos 3 anos), a curva é bem representada onde importa. A janela também limita o custo: cada reajuste usa cerca de 1.000 a 2.000 dias.
+	\end{intuicao}
+	
+	% =====================================================================
+	\section{Implementação}
+	\label{sec:codigo}
+	
+	O código abaixo é um módulo autocontido (\code{model1_gp.py}). Ele foi executado de ponta a ponta numa \code{serie} sintética gerada com \code{prepare_model_dataset}, passando por todas as funções de \code{src/evaluation.py}. Os comentários estão em inglês, por convenção do repositório.
+	
+	\subsection{Kernel e SVGP (GPyTorch)}
+	\begin{lstlisting}
+		import math
+		import numpy as np
+		import pandas as pd
+		import torch
+		import gpytorch
+		from torch.distributions import Gamma, StudentT, kl_divergence
+		
+		torch.set_default_dtype(torch.float64)
+		DAYS = 365.25  # t (days) -> years: the seasonal period becomes 1
+		
+		
+		def years(t):
+		return torch.as_tensor(np.asarray(t, float) / DAYS).reshape(-1, 1)
+		
+		
+		def make_kernel(short_term=False):
+		K = gpytorch.kernels
+		periodic = K.PeriodicKernel()
+		periodic.period_length = 1.0                       # one year, fixed
+		periodic.raw_period_length.requires_grad_(False)
+		decay = K.RBFKernel(); decay.lengthscale = 3.0       # how fast the seasonal shape changes
+		trend = K.RBFKernel(); trend.lengthscale = 5.0       # slow level changes
+		kernel = K.ScaleKernel(periodic * decay) + K.ScaleKernel(trend)
+		if short_term:                                       # optional: events of days/weeks
+		matern = K.MaternKernel(nu=1.5); matern.lengthscale = 10 / DAYS
+		kernel = kernel + K.ScaleKernel(matern)
+		return kernel
+		
+		
+		class SVGP(gpytorch.models.ApproximateGP):
+		def __init__(self, Z, kernel):
+		q_u = gpytorch.variational.CholeskyVariationalDistribution(Z.size(0))
+		strategy = gpytorch.variational.VariationalStrategy(self, Z, q_u, learn_inducing_locations=True)
+		super().__init__(strategy)
+		self.mean_module = gpytorch.means.ZeroMean()     # y is standardized on the training block
+		self.covar_module = kernel
+		
+		def forward(self, x):
+		return gpytorch.distributions.MultivariateNormal(self.mean_module(x), self.covar_module(x))
+	\end{lstlisting}
+	
+	\noindent O GPyTorch guarda $q(\bu)$ ``branqueado'' ($\bu=\mathbf L\mathbf v$, com $\Kmm=\mathbf L\mathbf L^\top$) por estabilidade numérica. Isso muda só a parametrização, não o modelo. A chamada \code{model(x)} devolve $q(f_i)$ de \cref{eq:qf}.
+	
+	\subsection{Termos Student-\textit{t} do ELBO}
+	Implementa \cref{eq:residuo,eq:ell,eq:qtau}; é a função compartilhada com o Modelo~2.
+	\begin{lstlisting}[firstnumber=last]
+		def student_t_elbo_terms(y, m, v, log_sigma2, nu):
+		"""sum_i E_q[log N(y_i | f_i, sigma2/tau_i)], sum_i KL(q(tau_i) || p(tau_i)) and E[tau_i],
+		with q(tau_i) at its closed-form optimum Gamma((nu+1)/2, nu/2 + r_i/2)."""
+		s2 = log_sigma2.exp()
+		r = ((y - m) ** 2 + v) / s2
+		a = torch.full_like(y, (nu + 1) / 2)
+		b = (nu / 2 + r / 2).detach()
+		E_tau, E_logtau = a / b, torch.digamma(a) - b.log()
+		ell = -0.5 * torch.log(2 * math.pi * s2) + 0.5 * E_logtau - 0.5 * E_tau * r
+		prior = Gamma(torch.full_like(a, nu / 2), torch.full_like(a, nu / 2))
+		return ell.sum(), kl_divergence(Gamma(a, b), prior).sum(), E_tau
+	\end{lstlisting}
+	
+	\subsection{Etapa A: aprender \texorpdfstring{$\theta$}{theta} e \texorpdfstring{$\sigma^2$}{sigma2} no treino}
+	Implementa \cref{eq:elbo} com o fator $N/B$ de Hensman et al.\ (2013). A perda é $-\mathcal L/N$, só para a escala do passo não depender do tamanho da série.
+	\begin{lstlisting}[firstnumber=last]
+		def fit_stage_a(t_train, y_train, nu, M=128, short_term=False, iters=1500, lr=0.01, batch=None, seed=0):
+		torch.manual_seed(seed)
+		x, y = years(t_train), torch.as_tensor(np.asarray(y_train, float))
+		N = len(y)
+		Z = torch.linspace(x.min(), x.max(), M).reshape(-1, 1)
+		model = SVGP(Z, make_kernel(short_term))
+		log_sigma2 = torch.nn.Parameter(torch.tensor(math.log(0.05)))
+		opt = torch.optim.Adam([*model.parameters(), log_sigma2], lr=lr)
+		model.train()
+		history = []
+		for it in range(iters):
+		idx = torch.randperm(N)[:batch] if batch else torch.arange(N)
+		q_f = model(x[idx])                                       # q(f_i): mean and variance
+		ell, kl_tau, _ = student_t_elbo_terms(y[idx], q_f.mean, q_f.variance, log_sigma2, nu)
+		elbo = (N / len(idx)) * (ell - kl_tau) - model.variational_strategy.kl_divergence()
+		loss = -elbo / N
+		opt.zero_grad(); loss.backward(); opt.step()
+		history.append(loss.item())
+		span = float(x.max() - x.min())                                # years covered by treino
+		return {"kernel": model.covar_module, "Z": model.variational_strategy.inducing_points.detach(),
+			"sigma2": log_sigma2.exp().item(), "nu": nu, "per_year": M / span, "history": history}
+	\end{lstlisting}
+	\noindent O dicionário devolvido (\code{theta}) é tudo o que fica congelado: kernel, $\sigma^2$, $\nu$ e a densidade de pontos de indução. Confira em \code{history} se a perda estabilizou.
+	
+	\subsection{Etapa B: subida coordenada com \texorpdfstring{$\theta$}{theta} congelado}
+	Implementa \cref{eq:qu} e \cref{eq:qtau} alternadas, sem gradiente.
+	\begin{lstlisting}[firstnumber=last]
+		@torch.no_grad()
+		def refit_q(theta, Z, t, y, n_iter=50, tol=1e-6, jitter=1e-6):
+		"""Coordinate ascent: q(u) optimal for fixed E[tau] (Gaussian, closed form), then
+		q(tau) optimal for fixed q(u) (Gamma, closed form). Only data given here are used."""
+		k, s2, nu = theta["kernel"], theta["sigma2"], theta["nu"]
+		x, y = years(t), torch.as_tensor(np.asarray(y, float))
+		Kmm = k(Z).to_dense() + jitter * torch.eye(len(Z))
+		Kmn = k(Z, x).to_dense()
+		knn = k(x, diag=True)
+		A = torch.cholesky_solve(Kmn, torch.linalg.cholesky(Kmm))      # Kmm^-1 Kmn
+		w = torch.ones(len(y))                                         # E[tau_i], start Gaussian
+		for _ in range(n_iter):
+		lam = w / s2                                               # precision of each day
+		B = Kmm + (Kmn * lam) @ Kmn.T
+		LB = torch.linalg.cholesky(B + jitter * torch.eye(len(Z)))
+		m = Kmm @ torch.cholesky_solve((Kmn * lam) @ y.reshape(-1, 1), LB).squeeze(-1)
+		S = Kmm @ torch.cholesky_solve(Kmm, LB)
+		mu = A.T @ m
+		var = (knn - (Kmn * A).sum(0) + (A * (S @ A)).sum(0)).clamp_min(1e-12)
+		r = ((y - mu) ** 2 + var) / s2
+		w_new = (nu + 1) / (nu + r)
+		done = (w_new - w).abs().max() < tol
+		w = w_new
+		if done:
+		break
+		return {"Z": Z, "m": m, "S": S, "Kmm": Kmm, "E_tau": w.numpy(), "t": np.asarray(t)}
+	\end{lstlisting}
+	
+	\begin{nocodigo}[: teste de sanidade]
+		Com $\nu$ muito grande (pesos $\to1$) e $\mathbf Z$ igual aos próprios dias, \code{refit_q} tem de reproduzir o GP Gaussiano exato. Testado: a diferença máxima na média preditiva foi da ordem de $10^{-6}$ (efeito do \code{jitter}). Vale repetir esse teste no notebook.
+	\end{nocodigo}
+	
+	\subsection{Previsão}
+	Implementa \cref{sec:pred}.
+	\begin{lstlisting}[firstnumber=last]
+		@torch.no_grad()
+		def predict(theta, post, t_star, y_true=None, n_samples=1000, seed=0):
+		"""Predictive of y at t_star: f ~ q(f*), y = f + sigma * t_nu. Returns mean, 95% interval
+		and, if y_true is given (evaluation only), log p(y_true)."""
+		g = torch.Generator().manual_seed(seed)
+		k, s2, nu = theta["kernel"], theta["sigma2"], theta["nu"]
+		xs = years(t_star)
+		Ksm = k(xs, post["Z"]).to_dense()
+		A = torch.linalg.solve(post["Kmm"], Ksm.T)                      # Kmm^-1 Kms
+		mu = A.T @ post["m"]
+		var = (k(xs, diag=True) - (Ksm.T * A).sum(0) + (A * (post["S"] @ A)).sum(0)).clamp_min(1e-12)
+		f = mu + var.sqrt() * torch.randn(n_samples, len(mu), generator=g)
+		noise = StudentT(nu).sample((n_samples, len(mu))) * math.sqrt(s2)
+		ys = f + noise
+		out = {"media": mu.numpy(), "q025": ys.quantile(0.025, 0).numpy(), "q975": ys.quantile(0.975, 0).numpy()}
+		if y_true is not None:
+		lp = StudentT(nu, loc=f, scale=math.sqrt(s2)).log_prob(torch.as_tensor(y_true))
+		out["logp"] = (torch.logsumexp(lp, 0) - math.log(n_samples)).numpy()
+		return out
+	\end{lstlisting}
+	
+	\subsection{Um bloco e o forecast de uma estação}
+	Aqui o contexto é cortado (\cref{fig:janelas}). \code{s} é a \code{serie} de uma estação.
+	\begin{lstlisting}[firstnumber=last]
+		def inducing_grid(t0, t1, per_year):
+		"""Inducing points spread over [t0, t1] (days) with the same density as in Etapa A."""
+		n = max(16, int(per_year * (t1 - t0) / DAYS))
+		return torch.linspace(t0 / DAYS, t1 / DAYS, n).reshape(-1, 1)
+		
+		
+		def run_block(theta, s, block, ctx_years=3.0):
+		"""Reconstruction + score for every day of ``block`` of one station (table ``s``).
+		Context: visible days from ctx_years before the block up to the END of the block."""
+		days = s[s["split"] == block]
+		t0_block, t1 = days["t"].min(), days["t"].max()
+		if block == "treino":
+		ctx = days[days["visivel"] == 1]
+		Z = theta["Z"]
+		else:
+		t0 = t0_block - ctx_years * DAYS
+		ctx = s[(s["visivel"] == 1) & (s["t"] >= t0) & (s["t"] <= t1)]
+		Z = inducing_grid(t0, t1, theta["per_year"])
+		post = refit_q(theta, Z, ctx["t"].values, ctx["y"].values)
+		hidden = days["escondido_aval"].values == 1
+		pred = predict(theta, post, days["t"].values)
+		logp = np.full(len(days), np.nan)
+		if hidden.any():  # evaluation only: true values of hidden days, never used in the fit
+		logp[hidden] = predict(theta, post, days["t"].values[hidden], y_true=days["y"].values[hidden])["logp"]
+		escore = pd.Series(1 / post["E_tau"], index=ctx["t"].values)    # 1/E[tau] of each visible day
+		return pd.DataFrame({"sensor_id": days["sensor_id"].values, "t": days["t"].values, **pred,
+			"escore": days["t"].map(escore).values, "logp": logp})
+		
+		
+		def run_forecast(theta, s, alvos_s, ctx_years=3.0):
+		"""One prediction per (origem, h) in alvos_s (forecast_targets of this station)."""
+		rows = []
+		for origem, g in alvos_s.groupby("origem"):
+		t0 = origem - ctx_years * DAYS
+		ctx = s[(s["visivel"] == 1) & (s["t"] >= t0) & (s["t"] <= origem)]   # nothing after the origin
+		Z = inducing_grid(t0, origem + g["h"].max(), theta["per_year"])
+		post = refit_q(theta, Z, ctx["t"].values, ctx["y"].values)
+		pred = predict(theta, post, g["t"].values)
+		rows.append(pd.DataFrame({"sensor_id": g["sensor_id"].values, "origem": origem,
+			"h": g["h"].values, **pred}))
+		return pd.concat(rows, ignore_index=True)
+	\end{lstlisting}
+	
+	\subsection{Rodando sobre a \texttt{serie} (notebook \texttt{07\_modelo1\_gp})}
+	
+	\paragraph{Seleção na validação.} Um laço sobre candidatos; só \code{validacao} é medida.
+	\begin{lstlisting}
+		import itertools
+		from src.forecast import ForecastConfig, forecast_targets
+		from src.evaluation import reconstruction_metrics, forecast_metrics
+		
+		alvos = forecast_targets(serie, ForecastConfig())                 # horizons (1, 7, 30)
+		alvos_val = alvos[alvos["split"] == "validacao"]
+		dev = sorted(serie["sensor_id"].unique())[:10]                     # develop with a few stations first
+		
+		resultados = []
+		for nu, M, curto in itertools.product([3.0, 5.0, 10.0], [128, 350], [False, True]):
+		outs, prevs = [], []
+		for sid in dev:
+		s = serie[serie["sensor_id"] == sid].sort_values("t")
+		tr = s[(s["split"] == "treino") & (s["visivel"] == 1)]
+		theta = fit_stage_a(tr["t"].values, tr["y"].values, nu=nu, M=M, short_term=curto, batch=512)
+		outs.append(run_block(theta, s, "validacao"))
+		prevs.append(run_forecast(theta, s, alvos_val[alvos_val["sensor_id"] == sid]))
+		out, prev = pd.concat(outs), pd.concat(prevs)
+		rec = reconstruction_metrics(serie, out, split="validacao")
+		fc = forecast_metrics(alvos, prev, split="validacao")
+		resultados.append({"nu": nu, "M": M, "curto": curto, "nlpd": rec["nlpd"],
+			"is_forecast": fc["interval_score"].mean(), "rmse_h1": fc.loc[1, "rmse"]})
+		resultados = pd.DataFrame(resultados)   # choose with the criterion declared before running
+	\end{lstlisting}
+	
+	\paragraph{Rodada final, calibração e teste.} Com o candidato escolhido, todas as estações e todos os blocos:
+	\begin{lstlisting}
+		from src.evaluation import (threshold_from_calibration, add_alerts, conformal_factor, apply_conformal,
+		forecast_conformal_factors, apply_forecast_conformal,
+		detection_metrics, detection_by_group)
+		
+		NU, M, CURTO = 5.0, 350, True                                      # example: the chosen candidate
+		outs, prevs, thetas = [], [], {}
+		for sid, s in serie.groupby("sensor_id"):
+		s = s.sort_values("t")
+		tr = s[(s["split"] == "treino") & (s["visivel"] == 1)]
+		theta = fit_stage_a(tr["t"].values, tr["y"].values, nu=NU, M=M, short_term=CURTO, batch=512)
+		thetas[sid] = theta
+		outs += [run_block(theta, s, b) for b in ("treino", "validacao", "calibracao", "teste")]
+		prevs.append(run_forecast(theta, s, alvos[alvos["sensor_id"] == sid]))
+		out, prev = pd.concat(outs, ignore_index=True), pd.concat(prevs, ignore_index=True)
+		
+		# 6. calibration (never the test)
+		limiar = threshold_from_calibration(serie, out, quantile=0.99)
+		out = apply_conformal(add_alerts(out, limiar), conformal_factor(serie, out))
+		prev = apply_forecast_conformal(prev, forecast_conformal_factors(alvos, prev))
+		
+		# 7. test, once
+		print(reconstruction_metrics(serie, out, split="teste"))
+		print(detection_metrics(serie, out, limiar, split="teste"))
+		print(detection_by_group(serie, out, limiar, split="teste"))
+		print(forecast_metrics(alvos, prev, split="teste"))
+		
+		pasta = EXPORT_ROOT / NOME / "modelo1_gp"
+		out.to_parquet(pasta / "resultados.parquet"); prev.to_parquet(pasta / "forecast.parquet")
+	\end{lstlisting}
+	
+	\begin{nocodigo}[: formato das saídas]
+		\code{out} tem uma linha por (estação, dia), com \code{sensor_id}, \code{t}, \code{media}, \code{q025}, \code{q975}, \code{escore} (NaN onde não há valor visível), \code{logp} (só nos escondidos) e \code{alerta}. \code{prev} tem uma linha por (estação, origem, $h$), com \code{media}, \code{q025}, \code{q975}. São os formatos que \code{check_output} e \code{check_forecast_output} validam.
+	\end{nocodigo}
+	
+	\subsection{Custo}
+	
+	No teste com dados sintéticos (CPU, uma estação, $M=350$, minibatch 512, 300 iterações), a Etapa A levou cerca de 15~s. Os quatro blocos e as 80 origens da Etapa B levaram juntos cerca de 4~s. Para 200 estações, a rodada final fica na ordem de uma hora em CPU. A seleção multiplica isso pelo número de candidatos, por isso o código desenvolve com 10 estações. Na rodada final, use mais iterações na Etapa A (por exemplo, 1.500) e confira a convergência pela \code{history}.
+	
+	% =====================================================================
+	\section{Decisões em aberto e cuidados}
+	\label{sec:decisoes}
+	
+	\begin{enumerate}
+		\item \textbf{Kernel.} README: periódico$\times$RBF + RBF. Proposta: acrescentar a Matérn 3/2 de curto prazo. Ela só funciona se os pontos de indução forem densos o bastante para a escala curta: com $\ell_c\approx10$ dias, um ponto a cada 10 dias ou menos ($M\approx350$ no treino). Deixar \code{curto} como candidato na seleção decide isso pelos dados.
+		\item \textbf{Critério de seleção.} Declarar antes de rodar. Sugestão: escolher pelo NLPD de imputação; em caso de diferença pequena (menos de 2\%), desempatar pelo interval score médio do forecast. Outra opção é a média dos postos nas duas métricas. O README hoje cita só o NLPD em um lugar e o erro de forecast em outro; é preciso unificar.
+		\item \textbf{$L_{\text{ctx}}$ (janela de contexto).} 3 anos é um padrão razoável: cobre ciclos anuais suficientes para o termo sazonal. Pode entrar na seleção (2 ou 3 anos), mas cada candidato a mais multiplica o custo.
+		\item \textbf{Candidatos de $\nu$.} $\{3,5,10\}$ cobre de ``caudas pesadas'' a ``quase Gaussiano''. Valores $\le2$ deixam o ruído com variância infinita e o intervalo instável.
+		\item \textbf{Um GP por estação.} As estações são tratadas como independentes. O repositório tem \code{gp_global_arrays} para um GP com kernel por estação; fica como extensão.
+		\item \textbf{Escore em dias de cheia.} Cheias reais rápidas recebem escore alto. Analisar o recall por grupo (\code{detection_by_group}) e inspecionar os maiores escores sem rótulo.
+		\item \textbf{Conformal em série temporal.} O split conformal supõe dados trocáveis, o que não vale no tempo. A calibração está colada ao teste para reduzir o problema; citar o ACI (Gibbs \& Candès, 2021) como alternativa.
+	\end{enumerate}
+	
+	% =====================================================================
+	\begin{thebibliography}{99}\small
+		
+		\bibitem{gardner2018}
+		GARDNER, J. R.; PLEISS, G.; BINDEL, D.; WEINBERGER, K. Q.; WILSON, A. G.
+		GPyTorch: blackbox matrix-matrix Gaussian process inference with GPU acceleration.
+		In: \textit{Advances in Neural Information Processing Systems 31 (NeurIPS)}, 2018.
+		
+		\bibitem{gibbs2021}
+		GIBBS, I.; CANDÈS, E. Adaptive conformal inference under distribution shift.
+		In: \textit{Advances in Neural Information Processing Systems 34 (NeurIPS)}, 2021.
+		
+		\bibitem{gneiting2007}
+		GNEITING, T.; RAFTERY, A. E. Strictly proper scoring rules, prediction, and estimation.
+		\textit{Journal of the American Statistical Association}, v.~102, n.~477, p.~359--378, 2007.
+		
+		\bibitem{hensman2013}
+		HENSMAN, J.; FUSI, N.; LAWRENCE, N. D. Gaussian processes for big data.
+		In: \textit{Proceedings of the 29th Conference on Uncertainty in Artificial Intelligence (UAI)}, 2013.
+		
+		\bibitem{kuss2006}
+		KUSS, M. \textit{Gaussian process models for robust regression, classification, and reinforcement learning}.
+		Tese (Doutorado) --- Technische Universität Darmstadt, 2006.
+		
+		\bibitem{mattos2017tese}
+		MATTOS, C. L. C. \textit{Recurrent Gaussian processes and robust dynamical modeling}.
+		Tese (Doutorado) --- Universidade Federal do Ceará, Fortaleza, 2017.
+		Disponível em: \url{https://repositorio.ufc.br/handle/riufc/25604}.
+		
+		\bibitem{mattos2017jpc}
+		MATTOS, C. L. C.; DAI, Z.; DAMIANOU, A.; BARRETO, G. A.; LAWRENCE, N. D.
+		Deep recurrent Gaussian processes for outlier-robust system identification.
+		\textit{Journal of Process Control}, v.~60, p.~82--94, 2017.
+		
+		\bibitem{rasmussen2006}
+		RASMUSSEN, C. E.; WILLIAMS, C. K. I. \textit{Gaussian processes for machine learning}. Cambridge: MIT Press, 2006.
+		
+		\bibitem{saul2016}
+		SAUL, A. D.; HENSMAN, J.; VEHTARI, A.; LAWRENCE, N. D. Chained Gaussian processes.
+		In: \textit{Proceedings of the 19th International Conference on Artificial Intelligence and Statistics (AISTATS)}, 2016.
+		
+		\bibitem{shafer2008}
+		SHAFER, G.; VOVK, V. A tutorial on conformal prediction.
+		\textit{Journal of Machine Learning Research}, v.~9, p.~371--421, 2008.
+		
+		\bibitem{tipping2005}
+		TIPPING, M. E.; LAWRENCE, N. D. Variational inference for Student-\textit{t} models: robust Bayesian interpolation and generalised component analysis.
+		\textit{Neurocomputing}, v.~69, p.~123--141, 2005.
+		
+		\bibitem{titsias2009}
+		TITSIAS, M. Variational learning of inducing variables in sparse Gaussian processes.
+		In: \textit{Proceedings of the 12th International Conference on Artificial Intelligence and Statistics (AISTATS)}, 2009.
+		
+	\end{thebibliography}
+	
+\end{document}

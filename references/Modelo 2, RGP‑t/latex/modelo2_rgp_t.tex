@@ -1,0 +1,828 @@
+\documentclass[11pt,a4paper]{article}
+
+% ------------------------------------------------------------------ pacotes
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,array,tabularx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,fit,backgrounds}
+\usepackage[most]{tcolorbox}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage[brazilian]{cleveref}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\parskip}{4pt}
+\setlength{\emergencystretch}{3em}
+
+% ------------------------------------------------------------------ caixas
+\newtcolorbox{intuicao}[1][]{colback=blue!4,colframe=blue!45!black,fonttitle=\bfseries,
+  title={Intuição#1},sharp corners,boxrule=0.6pt,left=6pt,right=6pt}
+\newtcolorbox{nocodigo}[1][]{colback=green!4,colframe=green!40!black,fonttitle=\bfseries,
+  title={No código#1},sharp corners,boxrule=0.6pt,left=6pt,right=6pt}
+\newtcolorbox{atencao}[1][]{colback=red!4,colframe=red!50!black,fonttitle=\bfseries,
+  title={Atenção#1},sharp corners,boxrule=0.6pt,left=6pt,right=6pt}
+\newtcolorbox{dareferencia}[1][]{colback=orange!5,colframe=orange!60!black,fonttitle=\bfseries,
+  title={De onde vem#1},sharp corners,boxrule=0.6pt,left=6pt,right=6pt}
+
+% ------------------------------------------------------------------ código
+\lstdefinestyle{py}{language=Python,basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{blue!60!black}\bfseries,commentstyle=\color{green!45!black},
+  stringstyle=\color{red!55!black},showstringspaces=false,breaklines=true,
+  frame=single,rulecolor=\color{black!25},backgroundcolor=\color{black!2},
+  numbers=left,numberstyle=\tiny\color{black!50},xleftmargin=1.6em,framexleftmargin=1.4em,
+  columns=fullflexible,keepspaces=true}
+\lstset{style=py}
+
+% ------------------------------------------------------------------ notação
+\newcommand{\N}{\mathcal{N}}
+\newcommand{\Ga}{\operatorname{Gamma}}
+\newcommand{\St}{\operatorname{St}}
+\newcommand{\KL}{\operatorname{KL}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Hent}{\mathbb{H}}
+\newcommand{\xh}{\hat{\mathbf x}}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+
+\title{\textbf{Modelo 2: RGP-\textit{t}, processo Gaussiano recorrente com ruído Student-\textit{t}}\\[2pt]
+\large Conceitos, referências, fluxo e implementação sobre a \texttt{serie} do repositório \texttt{usgs\_streamflow}}
+\author{Aprendizagem de Máquina Probabilística --- MDCC/UFC, 2026.2}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent Este documento descreve o Modelo~2 do trabalho: um modelo de espaço de estados em que a vazão observada é uma versão ruidosa de um \emph{estado latente} que evolui no tempo. Dois processos Gaussianos fazem o trabalho: um para a \emph{transição} (como o estado de hoje sai dos estados anteriores e do calendário) e outro para a \emph{emissão} (como a vazão observada sai do estado). O ruído de observação é Student-\textit{t}, como no Modelo~1. Os estados são inferidos por uma rede recorrente (GRU) que lê a série. Por isso, depois do treino, não é preciso reajustar nada: uma única passada da GRU dá os estados de qualquer bloco. O texto explica cada conceito antes da equação, diz o que vem de cada referência e o que é adaptação do grupo, e termina com o código completo que lê a \code{serie} e produz as saídas no formato de \code{src/evaluation.py}. O código foi executado de ponta a ponta com dados sintéticos no formato da \code{serie}.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+% =====================================================================
+\section{O modelo em uma página}
+\label{sec:visao}
+
+O Modelo~1 olha a vazão como uma função do \emph{tempo}. O Modelo~2 olha a vazão como um \emph{sistema dinâmico}: o rio de hoje depende do rio de ontem. Para cada estação e cada dia $t$:
+\begin{align}
+  x_t &= f\big(x_{t-1},\dots,x_{t-L},\ \text{calendário}_t\big) + \epsilon^x_t && \text{(transição)}\\
+  y_t &= g(x_t) + \epsilon^y_t && \text{(emissão)}
+\end{align}
+\begin{itemize}
+  \item $x_t$ é o \textbf{estado latente}: o ``nível real'' do rio naquele dia, que não vemos diretamente.
+  \item $f$ diz como o estado evolui. É um GP cuja entrada são os $L$ estados anteriores e o dia do ano (seno e cosseno).
+  \item $g$ diz como o estado vira a vazão medida. É outro GP.
+  \item $\epsilon^x_t$ é Gaussiano: o rio muda um pouco de forma imprevisível. $\epsilon^y_t$ é \textbf{Student-\textit{t}}: a \emph{medição} pode, de vez em quando, sair muito do estado (gelo, falha do sensor). São esses dias que queremos detectar.
+\end{itemize}
+
+Três ideias fazem o modelo funcionar:
+\begin{enumerate}
+  \item \textbf{O estado protege a dinâmica das anomalias.} A transição usa os estados, não as medições. Uma leitura absurda num dia fica no ruído de emissão e não contamina a previsão dos dias seguintes. \emph{(Mattos et al., 2016; 2017.)}
+  \item \textbf{Uma GRU que lê a série produz os estados.} Em vez de otimizar um $q(x_t)$ para cada dia, uma rede recorrente lê $[y_t\cdot m_t,\ m_t,\ \sin,\ \cos]$ e devolve a média e a variância de $q(x_t)$. Treinada uma vez, ela serve para qualquer trecho da série: \emph{não há reajuste na Etapa B}. \emph{(Mattos et al., 2016; Mattos \& Barreto, 2019; leitura das observações: adaptação do grupo.)}
+  \item \textbf{Propagação por amostragem.} Prever é sortear estados possíveis e empurrá-los pelos dois GPs, passo a passo. A incerteza cresce naturalmente com o horizonte. \emph{(Salimbeni \& Deisenroth, 2017.)}
+\end{enumerate}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  st/.style={circle,draw,minimum size=0.95cm,font=\small,fill=blue!6},
+  ob/.style={circle,draw,minimum size=0.95cm,font=\small,fill=black!12},
+  cal/.style={rectangle,draw,rounded corners=2pt,font=\scriptsize,fill=orange!10,minimum height=0.55cm},
+  arr/.style={-{Stealth[length=2mm]},thick},
+  rec/.style={-{Stealth[length=2mm]},dashed,green!45!black,thick}]
+\node[st] (x1) at (0,0) {$x_{t-2}$};
+\node[st] (x2) at (2.6,0) {$x_{t-1}$};
+\node[st] (x3) at (5.2,0) {$x_{t}$};
+\node[st] (x4) at (7.8,0) {$x_{t+1}$};
+\node[ob] (y1) at (0,-1.9) {$y_{t-2}$};
+\node[ob] (y2) at (2.6,-1.9) {$y_{t-1}$};
+\node[ob] (y3) at (5.2,-1.9) {$y_{t}$};
+\node[ob] (y4) at (7.8,-1.9) {$y_{t+1}$};
+\node[cal] (c3) at (5.2,1.35) {$\sin,\cos$ do dia $t$};
+\node[cal] (c4) at (7.8,1.35) {$\sin,\cos$ do dia $t{+}1$};
+\draw[arr] (x1) -- node[above,font=\scriptsize]{$f$} (x2); \draw[arr] (x2) -- node[above,font=\scriptsize]{$f$} (x3); \draw[arr] (x3) -- node[above,font=\scriptsize]{$f$} (x4);
+\draw[arr] (x1) to[bend left=28] (x3); \draw[arr] (x2) to[bend left=28] (x4);
+\draw[arr] (c3) -- (x3); \draw[arr] (c4) -- (x4);
+\foreach \i in {1,2,3,4} \draw[arr] (x\i) -- node[right,font=\scriptsize]{$g$} (y\i);
+\node[font=\scriptsize,align=left,anchor=west] at (9.0,0) {transição $f$ (GP)\\ruído Gaussiano};
+\node[font=\scriptsize,align=left,anchor=west] at (9.0,-1.9) {emissão $g$ (GP)\\ruído Student-\textit{t}};
+\end{tikzpicture}
+\caption{Modelo gerador do RGP-\textit{t} com $L=2$ defasagens. As setas cheias são o modelo. A transição nunca lê $y$: só estados e calendário.}
+\label{fig:grafo}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw,rounded corners=2pt,align=center,font=\small,minimum height=1.0cm,text width=3.2cm,fill=#1},
+  box/.default=white, arr/.style={-{Stealth[length=2.2mm]},thick}]
+\node[box=black!5] (dados) {\textbf{\code{rgp_inputs}}\\ todas as estações\\ $(S,T,4)$};
+\node[box=blue!8,right=0.7cm of dados] (A) {\textbf{Etapa A}\\ treina GRU, $f$, $g$, $\sigma_x^2$, $\sigma_y^2$\\ só no \code{treino}};
+\node[box=orange!10,right=0.7cm of A] (val) {\textbf{Seleção}\\ $\nu$, $L$, $M$, tamanho da GRU, pela \code{validacao}};
+\node[box=green!8,below=0.9cm of A] (B1) {\textbf{Etapa B (blocos)}\\ uma passada da GRU; previsão de 1 passo e escore};
+\node[box=green!8,below=0.9cm of val] (B2) {\textbf{Etapa B (forecast)}\\ a mesma passada; simulação livre a partir de cada origem};
+\node[box=black!5,below=0.9cm of B1] (out) {\textbf{saídas}\\ \code{out} e \code{prev}};
+\node[box=red!7,below=0.9cm of B2] (cal) {\textbf{Calibração}\\ limiar e fatores conformais};
+\node[box=red!12,left=0.7cm of out] (te) {\textbf{Teste}\\ métricas, uma vez};
+\draw[arr] (dados)--(A); \draw[arr] (A)--(val);
+\draw[arr] (val)--(B2); \draw[arr] (val.south west)--(B1.north east);
+\draw[arr] (B1)--(out); \draw[arr] (B2.south west)--(out.north east);
+\draw[arr] (out)--(cal);
+\draw[arr] (cal.south) -- ++(0,-0.35) -| (te.south);
+\end{tikzpicture}
+\caption{Fluxo do Modelo~2. Ao contrário do Modelo~1, a Etapa B não reajusta nada: só roda a rede e os GPs já treinados.}
+\label{fig:fluxo}
+\end{figure}
+
+% =====================================================================
+\section{Os dados que o modelo recebe}
+\label{sec:dados}
+
+\subsection{De tabela a sequência}
+
+O Modelo~2 precisa da série \emph{inteira e em ordem}, porque o estado de hoje depende do de ontem. A tabela \code{serie} vira matrizes (estações $\times$ dias) por \code{rgp_inputs(serie)} e, em seguida, \code{add_seasonal_channels(rgp, serie)}:
+
+\begin{center}
+\small
+\begin{tabular}{>{\ttfamily}l l p{8.6cm}}
+\toprule
+\normalfont\textbf{chave} & \textbf{forma} & \textbf{conteúdo}\\
+\midrule
+y & $(S,T)$ & $y$ padronizado onde \code{visivel = 1}; 0 nos outros dias\\
+mask & $(S,T)$ & 1 onde o valor é visível (pode ser lido)\\
+fit\_mask & $(S,T)$ & \code{mask} só nos dias do treino: os termos de emissão do ELBO\\
+eval\_masks[b] & $(S,T)$ & dias escondidos do bloco $b$: só para medir\\
+y\_true & $(S,T)$ & valor verdadeiro (com NaN): só para medir\\
+split & $(T,)$ & bloco de cada dia; os blocos têm as mesmas datas para todas as estações\\
+sazonal & $(T,2)$ & $[\sin,\cos]$ do dia do ano, conhecidos com antecedência\\
+rnn\_in & $(S,T,4)$ & $[y\cdot m,\ m,\ \sin,\ \cos]$: o que a GRU lê\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent Com os dados atuais, $S=200$ estações e $T=5844$ dias (2010 a 2025). O treino vai do dia 0 ao 3505.
+
+\begin{intuicao}[: o 0 e a máscara]
+Onde não há valor visível, $y$ vira 0 e a máscara vira 0. A GRU lê os dois canais e aprende que ``máscara 0'' significa ``não sei''. O ELBO só usa termos de emissão onde a máscara é 1. Uma vazão zero \emph{medida} é outra coisa: na escala de $y$ é um valor negativo grande, com máscara 1, e entra no modelo normalmente.
+\end{intuicao}
+
+\subsection{Um exemplo de leitura}
+
+Para uma estação, um trecho ilustrativo do que a GRU recebe (valores inventados):
+
+\begin{center}
+\footnotesize
+\begin{tabular}{r l l r c r r l}
+\toprule
+$t$ & data & split & $y\cdot m$ & $m$ & $\sin$ & $\cos$ & o que acontece\\
+\midrule
+3504 & 2019-08-06 & treino & $-0{,}41$ & 1 & $-0{,}57$ & $-0{,}82$ & entra no ELBO (Etapa A)\\
+3505 & 2019-08-07 & treino & 0 & 0 & $-0{,}59$ & $-0{,}81$ & faltante: só a transição vale\\
+3506 & 2019-08-08 & validacao & $-0{,}44$ & 1 & $-0{,}60$ & $-0{,}80$ & lido; recebe previsão e escore\\
+3507 & 2019-08-09 & validacao & 0 & 0 & $-0{,}61$ & $-0{,}79$ & escondido: previsto sem ser lido\\
+3508 & 2019-08-10 & validacao & $2{,}90$ & 1 & $-0{,}63$ & $-0{,}78$ & lido; escore alto (pico?)\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% =====================================================================
+\section{Conceitos}
+\label{sec:conceitos}
+
+\subsection{Por que um estado latente (e não a própria vazão)}
+\label{sec:porque}
+
+A forma mais simples de um modelo dinâmico é prever $y_t$ a partir de $y_{t-1},\dots,y_{t-L}$ (um GP-NARX). O problema é que as entradas seriam as \emph{medições}, inclusive as erradas. Um dia de gelo com leitura baixa entraria como entrada e puxaria as previsões dos dias seguintes. Além disso, um dia faltante deixaria um buraco na entrada.
+
+\begin{intuicao}[: as latentes são mesmo necessárias?]
+Sim, por três motivos práticos:
+\begin{enumerate}
+  \item \textbf{Robustez:} a dinâmica é aprendida sobre $x$, que é ``limpo''. Uma medição absurda vai para o ruído de emissão e não para a memória do sistema.
+  \item \textbf{Faltantes:} num dia sem medição, $x_t$ continua existindo. A transição o preenche, e a cadeia não se quebra.
+  \item \textbf{Incerteza:} cada $x_t$ tem uma distribuição, não um valor. Ao prever vários dias à frente, a incerteza se acumula de forma honesta.
+\end{enumerate}
+\end{intuicao}
+
+\begin{dareferencia}[: estados internos]
+Mattos et al.\ (2017, Seção~3) frisam que, no RGP-\textit{t}, nenhuma entrada das camadas é formada por observações $y$ possivelmente corrompidas: os estados são internos ao modelo (``dinâmica interna''), ao contrário do NARX (``dinâmica externa''). A estrutura de estados autorregressivos vem do RGP (Mattos et al., 2016, Seção~3; Mattos \& Barreto, 2019, Eqs.~15--17).
+\end{dareferencia}
+
+\subsection{O modelo gerador}
+\label{sec:gerador}
+
+Com uma camada de transição ($H=1$) e $L$ defasagens, a entrada da transição no dia $t$ é
+\begin{equation}
+  \xh_t = \big[x_{t-1},\ x_{t-2},\ \dots,\ x_{t-L},\ \sin\tfrac{2\pi d_t}{365{,}25},\ \cos\tfrac{2\pi d_t}{365{,}25}\big]\in\mathbb R^{L+2},
+\end{equation}
+em que $d_t$ é o dia do ano. O modelo é
+\begin{align}
+  f &\sim \mathcal{GP}\big(m_f,\ k_f\big), & x_t \mid f,\xh_t &\sim \N\big(f(\xh_t),\ \sigma_x^2\big), \label{eq:trans}\\
+  g &\sim \mathcal{GP}\big(m_g,\ k_g\big), & y_t \mid g, x_t, \tau_t &\sim \N\Big(g(x_t),\ \frac{\sigma_y^2}{\tau_t}\Big),\quad \tau_t\sim\Ga\big(\tfrac\nu2,\tfrac\nu2\big), \label{eq:emis}
+\end{align}
+com $x_t\sim\N(0,1)$ nos primeiros $L$ dias. Integrando $\tau_t$, a emissão é $\St(y_t\mid g(x_t),\sigma_y^2,\nu)$, exatamente a mistura do Modelo~1: cada dia tem seu peso $\tau_t$, e um dia estranho ganha peso pequeno.
+
+\begin{dareferencia}[: o RGP-\textit{t}]
+Mattos et al.\ (2017, Seção~3) definem o RGP-\textit{t}: $H$ camadas de transição Gaussianas e uma camada de observação com ruído Student-\textit{t}, escrito como mistura com precisão Gamma. Com $H=1$, o modelo tem dois GPs ($f$ e $g$). A diferença aqui é a entrada exógena: em identificação de sistemas, ela é um sinal de controle $u$; aqui, é o calendário ($\sin,\cos$), que é conhecido para qualquer dia futuro.
+\end{dareferencia}
+
+\subsection{Os kernels e as funções média}
+\label{sec:kernels}
+
+Cada GP tem uma \textbf{função média} (o palpite antes dos dados) e um \textbf{kernel} (quanto dois pontos de entrada se parecem).
+
+\paragraph{Transição $f$.}
+\begin{equation}
+  m_f(\xh_t)=x_{t-1},\qquad
+  k_f(\xh,\xh') = s_f^2\exp\Big(-\frac12\sum_{j=1}^{L+2}\frac{(\hat x_j-\hat x'_j)^2}{\ell_j^2}\Big).
+  \label{eq:kf}
+\end{equation}
+\begin{itemize}
+  \item \textbf{Média $=x_{t-1}$ (persistência).} Sem dados, o GP aposta que ``amanhã é igual a hoje'' e só aprende o \emph{desvio} disso. Isso estabiliza a simulação longa e é o que Salimbeni \& Deisenroth (2017) recomendam para camadas internas (função média linear, inspirada em conexões residuais).
+  \item \textbf{RBF com ARD.} Cada coordenada da entrada tem seu próprio comprimento de escala $\ell_j$. Um $\ell_j$ grande significa que aquela entrada quase não importa, então o modelo descobre sozinho quantas defasagens são úteis e quanto o calendário pesa.
+  \item \textbf{A sazonalidade sai de graça.} No par $(\sin,\cos)$, a distância entre dois dias do ano é $|e(d)-e(d')|^2 = 4\sin^2\!\big(\pi(d-d')/365{,}25\big)$. O RBF sobre esse par é, portanto, \emph{exatamente} um kernel periódico de período 1 ano. É a construção de MacKay em Rasmussen \& Williams (2006, Seção~4.2.3, Eq.~4.31). Assim, a transição pode depender da época do ano (recessões no verão, cheias na primavera) sem precisar de um kernel periódico separado.
+\end{itemize}
+
+\paragraph{Emissão $g$.}
+\begin{equation}
+  m_g(x)=x,\qquad k_g(x,x')=s_g^2\exp\Big(-\frac{(x-x')^2}{2\ell_g^2}\Big).
+\end{equation}
+\begin{itemize}
+  \item \textbf{Média $=x$.} A vazão é ``o estado mais uma correção''. Isso amarra a escala de $x$ à escala de $y$ e torna os estados interpretáveis: $x_t$ é a vazão ``limpa'' na escala padronizada.
+  \item \textbf{RBF em 1D.} Permite uma distorção suave entre estado e medição (por exemplo, sensor que satura em cheias). Se $s_g^2$ ficar pequena no treino, a emissão é praticamente a identidade.
+\end{itemize}
+
+\begin{atencao}[: o que fica de fora do kernel]
+Um RBF só vê ``estados parecidos levam a transições parecidas''. Choques externos (chuva) não estão na entrada e vão para $\sigma_x^2$. Por isso, picos de cheia reais tendem a aparecer como surpresa no escore, como no Modelo~1.
+\end{atencao}
+
+\subsection{Pontos de indução nas duas camadas}
+
+Cada GP é esparso, como no Modelo~1: $f$ é resumido por $\mathbf u_f=f(\mathbf Z_f)$ em $M$ pontos de $\mathbb R^{L+2}$, e $g$ por $\mathbf u_g=g(\mathbf Z_g)$ em pontos de $\mathbb R$. Cada um tem $q(\mathbf u)=\N(\mathbf m,\mathbf S)$ explícito, e o valor do GP em qualquer entrada sai da mesma fórmula do Modelo~1:
+\begin{equation}
+  \begin{gathered}
+  q\big(f(\xh)\big)=\N(a,b),\qquad a = m_f(\xh)+\mathbf k_{\xh}^\top\mathbf K_{MM}^{-1}(\mathbf m-\mathbf m_f(\mathbf Z_f)),\\
+  b = k_{\xh\xh}-\mathbf k_{\xh}^\top\mathbf K_{MM}^{-1}\mathbf k_{\xh}+\mathbf k_{\xh}^\top\mathbf K_{MM}^{-1}\mathbf S\,\mathbf K_{MM}^{-1}\mathbf k_{\xh}.
+  \end{gathered}
+  \label{eq:qf}
+\end{equation}
+Aqui os pontos de indução não estão no tempo: estão no \emph{espaço de estados}. Eles resumem ``como o rio evolui a partir de cada tipo de situação'', e não ``como o rio estava em cada data''.
+
+\begin{dareferencia}[: $q(\mathbf u)$ explícito]
+Mattos \& Barreto (2019, Seção~5, Eq.~25) mantêm $q(\mathbf u)$ explícito em cada camada (o bound ``não colapsado'' do S-REVARB), seguindo Hensman et al.\ (2013), para permitir minibatches. O REVARB original (Mattos et al., 2016) eliminava $q(\mathbf u)$ analiticamente.
+\end{dareferencia}
+
+\subsection{\texorpdfstring{$q(x)$}{q(x)} produzido por uma GRU (inferência amortizada)}
+\label{sec:gru}
+
+A posterior dos estados é aproximada por Gaussianas independentes por dia:
+\begin{equation}
+  q(x_{1:T})=\prod_t \N(x_t\mid\mu_t,\lambda_t).
+\end{equation}
+Em vez de guardar $\mu_t$ e $\lambda_t$ para cada dia (seriam 2 parâmetros $\times$ 700 mil dias de treino), uma GRU os \emph{calcula}:
+\begin{equation}
+  \mathbf h_t=\operatorname{GRU}\big(\mathbf h_{t-1},\ [y_t m_t,\ m_t,\ \sin_t,\ \cos_t]\big),\qquad
+  (\mu_t,\ \lambda_t) = \big(\mathbf w_\mu^\top\mathbf h_t,\ \operatorname{softplus}(\mathbf w_\lambda^\top\mathbf h_t)\big).
+  \label{eq:gru}
+\end{equation}
+
+\begin{intuicao}[: por que ``amortizada'' resolve a Etapa B]
+A GRU aprende uma \emph{regra} para ir da série aos estados, não os estados de um trecho específico. Depois do treino, ela aplica a mesma regra a qualquer trecho, inclusive validação e teste. Basta rodá-la uma vez sobre a série. A GRU é \textbf{causal}: $\mu_t$ depende só do que ela leu até o dia $t$. Logo, rodar sobre a série inteira e olhar até a origem é o mesmo que rodar só até a origem. No teste com dados sintéticos, a diferença foi exatamente zero.
+\end{intuicao}
+
+\begin{dareferencia}[: modelo de reconhecimento]
+Mattos et al.\ (2016, Seção~4.1, Eq.~20) introduzem o ``modelo de reconhecimento sequencial'': uma RNN que gera as médias $\mu_t$. Mattos \& Barreto (2019, Seção~5.2, Eqs.~31--33) acrescentam outra rede para as variâncias e o usam com minibatches (Global S-REVARB). Nos dois artigos, a rede lê os estados passados e as entradas exógenas, \emph{não} as observações, o que enfatiza a simulação livre. Aqui, a GRU lê também $y_t m_t$ e $m_t$: é a forma usual em VAEs sequenciais (por exemplo, Krishnan et al., 2017). Essa é a adaptação central do grupo. Ela é necessária porque, para imputar e pontuar em blocos novos, os estados precisam refletir as medições desses blocos.
+\end{dareferencia}
+
+\begin{atencao}[: a GRU lê o dia, a previsão não]
+Como a GRU lê $y_t$, $\mu_t$ ``conhece'' o próprio dia. Se usássemos $q(x_t)$ para pontuar o dia $t$, um dia anômalo poderia se explicar sozinho. Por isso, a previsão e o escore do dia $t$ usam só $q(x_{t-1}),\dots,q(x_{t-L})$, que a GRU calculou antes de ler o dia $t$ (\cref{sec:pred}).
+\end{atencao}
+
+\subsection{O ELBO}
+\label{sec:elbo}
+
+O objetivo de treino junta tudo:
+\begin{equation}
+\boxed{
+\begin{aligned}
+\mathcal L = \sum_{t} m_t\Big\{&\E_q\Big[\log\N\Big(y_t\,\Big|\,g_t,\tfrac{\sigma_y^2}{\tau_t}\Big)\Big]-\KL\big(q(\tau_t)\|p(\tau_t)\big)\Big\}
+ + \sum_{t>L}\E_q\big[\log\N(x_t\mid f_t,\sigma_x^2)\big]\\
+ &+ \sum_{t\le L}\E_q\big[\log\N(x_t\mid 0,1)\big] + \sum_t \Hent\big[q(x_t)\big]
+ - \KL\big(q(\mathbf u_f)\|p(\mathbf u_f)\big) - \KL\big(q(\mathbf u_g)\|p(\mathbf u_g)\big)
+\end{aligned}}
+\label{eq:elbo}
+\end{equation}
+com $f_t=f(\xh_t)$ e $g_t=g(x_t)$.
+
+\begin{itemize}
+  \item \textbf{Emissão} (só onde $m_t=1$ e só no treino): igual ao Modelo~1, com $q(\tau_t)$ em forma fechada, $\E[\tau_t]=(\nu+1)/(\nu+r_t)$.
+  \item \textbf{Transição}: premia estados consecutivos coerentes com $f$. Com $q(f_t\mid\xh_t)=\N(a_t,b_t)$, vale $\E[\log\N(x_t\mid f_t,\sigma_x^2)] = \log\N(x_t\mid a_t,\sigma_x^2)-\tfrac{b_t}{2\sigma_x^2}$.
+  \item \textbf{Entropia} $\Hent[q(x_t)]=\tfrac12\log(2\pi e\lambda_t)$: impede que a GRU fique ``certa demais'' sobre os estados.
+  \item \textbf{KLs de $\mathbf u$}: mantêm $f$ e $g$ perto do que os kernels permitem.
+\end{itemize}
+
+\paragraph{Como as esperanças são calculadas.} Sorteia-se $x_t=\mu_t+\sqrt{\lambda_t}\,\varepsilon_t$ (truque da reparametrização), monta-se $\xh_t$ com as amostras e avaliam-se os termos acima. Uma amostra por passo já dá um gradiente sem viés. Com minibatches de estações, os termos locais são multiplicados por $S/B$.
+
+\begin{dareferencia}[: Monte Carlo no lugar das estatísticas $\Psi$]
+O REVARB e o REVARB-\textit{t} calculam as esperanças sobre $q(x)$ analiticamente, com as estatísticas $\Psi$ (válidas para o kernel RBF). Salimbeni \& Deisenroth (2017, Eqs.~15 e 17) mostram que basta \emph{amostrar} as entradas de cada camada com a reparametrização. Isso é mais simples, vale para qualquer kernel e é como fazemos. É uma adaptação declarada: o \emph{modelo} é o RGP-\textit{t}, mas a inferência mistura S-REVARB (bound não colapsado, reconhecimento) com amostragem de DSVI.
+\end{dareferencia}
+
+\subsection{Previsão de um passo, imputação e escore}
+\label{sec:pred}
+
+Para um dia $t$ de qualquer bloco:
+\begin{enumerate}
+  \item a GRU, que leu até $t-1$, dá $q(x_{t-1}),\dots,q(x_{t-L})$;
+  \item sorteiam-se $J$ amostras desses estados e monta-se $\xh_t^{(j)}$ com o calendário do dia $t$;
+  \item transição: $x_t^{(j)} = a_t^{(j)} + \sqrt{b_t^{(j)}}\,\varepsilon + \sigma_x\varepsilon'$;
+  \item emissão: $g_t^{(j)}\sim q(g(x_t^{(j)}))$ e $y_t^{(j)}=g_t^{(j)}+\sigma_y\,\epsilon_\nu$, com $\epsilon_\nu\sim\St(0,1,\nu)$;
+  \item \code{media}, \code{q025}, \code{q975} saem das amostras $y_t^{(j)}$. Num dia escondido, \code{logp} $=\log\frac1J\sum_j\St(y_t\mid g_t^{(j)},\sigma_y^2,\nu)$.
+\end{enumerate}
+O \textbf{escore} de um dia visível usa o mesmo peso do Modelo~1, agora calculado contra a previsão:
+\begin{equation}
+  r_t=\frac{\frac1J\sum_j\big(y_t-g_t^{(j)}\big)^2}{\sigma_y^2},\qquad
+  \boxed{\;\text{escore}_t=\frac{1}{\E[\tau_t]}=\frac{\nu+r_t}{\nu+1}\;}
+  \label{eq:escore}
+\end{equation}
+
+\begin{intuicao}[: imputação = previsão de 1 passo]
+Num dia escondido, o modelo prevê com o que sabia na véspera. Ele \emph{não} usa os dias depois da lacuna, porque a GRU só olha para trás. É a mesma conta da previsão $h=1$. O Modelo~1, que interpola, usa os dois lados da lacuna e tende a reconstruir melhor dias isolados. Essa assimetria é esperada e deve ser comentada na comparação.
+\end{intuicao}
+
+\begin{dareferencia}[: escore]
+O peso por dia vem do RGP-\textit{t} (Mattos et al., 2017), em que a razão $a_t/b_t=\E[\tau_t]$ aponta os outliers no treino. Calcular o peso contra a previsão de um passo, em blocos novos, é adaptação do grupo.
+\end{dareferencia}
+
+\subsection{Forecast: simulação livre}
+\label{sec:forecast}
+
+A partir da origem $o$: sorteiam-se $J$ trajetórias de $[x_o,\dots,x_{o-L+1}]$ de $q(x)$ e aplica-se a transição repetidamente, sempre com o calendário conhecido do dia previsto:
+\begin{equation}
+  x_{o+k}^{(j)} \sim q\big(f(\xh_{o+k}^{(j)})\big)+\N(0,\sigma_x^2),\qquad k=1,\dots,h_{\max},
+\end{equation}
+e cada estado é emitido como no passo anterior. As amostras de $y_{o+h}$ dão média e intervalo para cada horizonte. Nada depois da origem é lido.
+
+\begin{dareferencia}[: simulação livre]
+Mattos et al.\ (2016) e Mattos \& Barreto (2019, Seção~5.3, Eqs.~34--35) propagam a incerteza aproximando cada camada por uma Gaussiana (\textit{moment matching}, como em Girard et al., 2003). Aqui propagamos amostras, como na preditiva de Salimbeni \& Deisenroth (2017, Eq.~18): a distribuição resultante é uma mistura e pode ser assimétrica, o que é bom para vazão.
+\end{dareferencia}
+
+% =====================================================================
+\section{O que usamos de cada referência}
+\label{sec:refs}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{3.7cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{3.0cm}}
+\toprule
+\textbf{Referência} & \textbf{O que tiramos dela} & \textbf{Onde no modelo}\\
+\midrule
+Mattos et al.\ (2016), ICLR & o RGP: estados latentes autorregressivos e entradas exógenas (Seç.~3); modelo de reconhecimento sequencial por RNN (Seç.~4.1, Eq.~20); simulação livre & \cref{sec:gerador,sec:gru}\\
+Mattos et al.\ (2017), JPC & o RGP-\textit{t}: camada de observação Student-\textit{t} com precisão Gamma; estados nunca formados por $y$ (Seç.~3); REVARB-\textit{t} (Seç.~4); propagação na simulação (Seç.~4.1) & \cref{eq:emis}; \cref{sec:porque}\\
+Mattos \& Barreto (2019), \textit{Neural Networks} & S-REVARB: bound não colapsado com $q(\mathbf u)$ explícito e minibatches (Seç.~5, Eq.~25); redes de reconhecimento para média e variância (Seç.~5.2, Eqs.~31--33); predição (Seç.~5.3) & \cref{eq:qf,eq:gru}; Etapa A\\
+Salimbeni \& Deisenroth (2017), NeurIPS & amostragem com reparametrização através das camadas (Eq.~15); bound por Monte Carlo (Eq.~17); preditiva como mistura (Eq.~18); função média linear nas camadas internas (Seç.~3) & \cref{eq:elbo,eq:kf}; \cref{sec:forecast}\\
+Hensman et al.\ (2013); Titsias (2009) & pontos de indução e $q(\mathbf u)$ & \cref{eq:qf}\\
+Rasmussen \& Williams (2006), Seç.~4.2.3 & RBF sobre $(\sin,\cos)$ = kernel periódico (Eq.~4.31) & \cref{sec:kernels}\\
+Krishnan et al.\ (2017) (não está no repositório) & rede de inferência que lê as observações em modelos de espaço de estados & \cref{sec:gru}\\
+Gardner et al.\ (2018) & GPyTorch (\code{ApproximateGP}, \code{VariationalStrategy}) & código\\
+Gneiting \& Raftery (2007); Shafer \& Vovk (2008); Gibbs \& Candès (2021) & interval score; conformal; ACI & avaliação\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{O que é igual ao RGP-\textit{t} e o que é adaptação}
+
+\begin{center}
+\small
+\begin{tabular}{p{3.0cm} p{5.4cm} p{5.8cm}}
+\toprule
+& \textbf{RGP-\textit{t} (Mattos et al., 2017)} & \textbf{Modelo 2 (este trabalho)}\\
+\midrule
+Estrutura & $H$ camadas de transição + emissão GP & \textbf{igual}, com $H=1$\\
+Ruído de emissão & Student-\textit{t} via precisão Gamma & \textbf{igual}; $q(\tau)$ em forma fechada\\
+Entrada exógena & sinal de controle $u$ & calendário $(\sin,\cos)$\\
+Função média & zero & $x_{t-1}$ na transição, $x$ na emissão (Salimbeni, 2017)\\
+Esperanças sobre $q(x)$ & estatísticas $\Psi$ (analíticas) & Monte Carlo com reparametrização (Salimbeni, 2017)\\
+$q(\mathbf u)$ & eliminado analiticamente (REVARB) & explícito, com minibatches (S-REVARB)\\
+Reconhecimento & RNN lê estados passados e $u$ & GRU lê $[y m, m, \sin, \cos]$ (adaptação)\\
+Séries & uma sequência & 200 estações em lote, com GPs e GRU compartilhados\\
+Predição & \textit{moment matching} & amostras (mistura)\\
+Escore & $a_t/b_t$ no treino & $(\nu+r_t)/(\nu+1)$ contra a previsão de 1 passo, em todos os blocos\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% =====================================================================
+\section{O fluxo, passo a passo}
+\label{sec:fluxo}
+
+\subsection{O que cada etapa pode ler}
+
+\begin{center}
+\small
+\begin{tabular}{p{2.6cm} p{4.6cm} p{3.8cm} p{3.4cm}}
+\toprule
+\textbf{Etapa} & \textbf{faz} & \textbf{lê} & \textbf{nunca lê}\\
+\midrule
+A (treino) & treina GRU, $f$, $g$, $\sigma_x^2$, $\sigma_y^2$ & \code{rnn_in[:, :3506]}; ELBO só com \code{fit_mask} & nada depois do treino\\
+Seleção & escolhe $\nu$, $L$, $M$, tamanho da GRU & métricas da validação & calibração, teste\\
+B, bloco $b$ & uma passada da GRU até o fim de $b$; previsão de 1 passo em cada dia & dias visíveis até a véspera de cada dia & escondidos; o próprio dia; dias depois de $b$\\
+B, forecast & simulação livre a partir de $o$ & dias visíveis até $o$ & qualquer dia após $o$\\
+Calibração & limiar, fatores conformais & saídas da \code{calibracao} & teste\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{intuicao}[: por que não há vazamento sem reajuste]
+O vazamento no Modelo~1 viria de reajustar $q(\mathbf u)$ com dias de blocos futuros. Aqui, nada é reajustado. Todos os parâmetros vêm do treino, e a única coisa que ``olha'' os blocos novos é a GRU, que só lê para trás. Na prática, o código ainda corta a sequência no fim do bloco avaliado, por clareza.
+\end{intuicao}
+
+\subsection{Os passos}
+
+\paragraph{Passo 0 --- ler a base e a tarefa de forecast.} \code{serie}, \code{stats} e\\ \code{alvos = forecast_targets(serie, ForecastConfig())}.
+
+\paragraph{Passo 1 --- montar a sequência.} \code{rgp = add_seasonal_channels(rgp_inputs(serie), serie)}, ou a partir do arquivo salvo: \code{rgp_arrays(load_inputs(NOME, "modelo2_rgp")[0])}.
+
+\paragraph{Passo 2 --- Etapa A.} Cortar a sequência no último dia do treino. Maximizar \cref{eq:elbo} com Adam sobre (GRU, $f$, $g$, $\sigma_x^2$, $\sigma_y^2$), sorteando a cada passo um minibatch de estações e uma amostra dos estados.
+
+\paragraph{Passo 3 --- seleção na validação.} Para cada candidato $(\nu,L,M,\text{GRU})$: Etapa A, depois Etapa B no bloco \code{validacao} e nas origens da validação. Medir o NLPD nos escondidos e o interval score do forecast em $h\in\{1,7,30\}$. Escolher pelo critério declarado antes de rodar.
+
+\paragraph{Passo 4 --- Etapa B por bloco.} Rodar a GRU até o fim do bloco. Para cada dia, previsão de 1 passo (\cref{sec:pred}): \code{media}, \code{q025}, \code{q975}, \code{escore} nos visíveis, \code{logp} nos escondidos.
+
+\paragraph{Passo 5 --- Etapa B por origem.} Para cada origem dos \code{alvos}: amostras de $q(x_o,\dots,x_{o-L+1})$ e simulação livre até $h_{\max}$.
+
+\paragraph{Passo 6 --- calibração.} Só com as saídas da \code{calibracao}:
+\begin{itemize}
+  \item limiar de alerta: \code{threshold_from_calibration} e \code{add_alerts};
+  \item intervalos de reconstrução: \code{conformal_factor} e \code{apply_conformal};
+  \item intervalos de forecast, um fator por horizonte:\\ \code{forecast_conformal_factors} e \code{apply_forecast_conformal}.
+\end{itemize}
+
+\paragraph{Passo 7 --- teste, uma vez.} As mesmas métricas dos outros modelos, ao lado da persistência e da climatologia, separando \code{Approved} e \code{Provisional}. Salvar \code{resultados.parquet} e \code{forecast.parquet} em \code{data/exports/<NOME>/modelo2_rgp/}.
+
+% =====================================================================
+\section{Implementação}
+\label{sec:codigo}
+
+O módulo abaixo (\code{model2_rgp.py}) foi executado de ponta a ponta numa \code{serie} sintética (seis estações, com sazonalidade, dinâmica autorregressiva e dias de gelo), passando por \code{rgp_inputs}, \code{add_seasonal_channels}, \code{forecast_targets} e todas as funções de \code{src/evaluation.py}.
+
+\subsection{Os dois GPs}
+\begin{lstlisting}
+import math
+import numpy as np
+import pandas as pd
+import torch
+import gpytorch
+from torch.distributions import Gamma, StudentT, kl_divergence
+
+torch.set_default_dtype(torch.float64)
+
+
+class LagMean(gpytorch.means.Mean):
+    """m(x) = first input coordinate: the GP only models the deviation from it."""
+
+    def forward(self, x):
+        return x[..., 0]
+
+
+class GPLayer(gpytorch.models.ApproximateGP):
+    """Sparse variational GP R^D -> R with mean = first input and ARD RBF kernel."""
+
+    def __init__(self, Z):
+        q_u = gpytorch.variational.CholeskyVariationalDistribution(Z.size(0))
+        strategy = gpytorch.variational.VariationalStrategy(self, Z, q_u, learn_inducing_locations=True)
+        super().__init__(strategy)
+        self.mean_module = LagMean()
+        self.covar_module = gpytorch.kernels.ScaleKernel(gpytorch.kernels.RBFKernel(ard_num_dims=Z.size(1)))
+        self.covar_module.outputscale = 0.1          # start close to the mean function
+
+    def forward(self, x):
+        return gpytorch.distributions.MultivariateNormal(self.mean_module(x), self.covar_module(x))
+
+    def moments(self, x):
+        """Mean and variance of q(f(x)) for inputs x (..., D)."""
+        shape = x.shape[:-1]
+        q = self(x.reshape(-1, x.size(-1)))
+        return q.mean.reshape(shape), q.variance.reshape(shape)
+\end{lstlisting}
+\noindent A mesma classe serve às duas camadas. Na transição, a entrada é $\xh_t$ e a primeira coordenada é $x_{t-1}$; na emissão, a entrada é só $x_t$. Em ambos os casos, \code{LagMean} devolve a primeira coordenada, que é a média de \cref{sec:kernels}.
+
+\subsection{O modelo completo e a GRU}
+\begin{lstlisting}[firstnumber=last]
+class RGPt(torch.nn.Module):
+    def __init__(self, lags=2, n_inducing=64, hidden=32, nu=4.0, n_in=4):
+        super().__init__()
+        self.L, self.nu = lags, nu
+        D = lags + 2                                                   # [x_{t-1..t-L}, sin_t, cos_t]
+        self.transition = GPLayer(torch.randn(n_inducing, D) * torch.tensor([1.0] * lags + [0.7, 0.7]))
+        self.emission = GPLayer(torch.linspace(-3, 3, n_inducing // 2).reshape(-1, 1))
+        self.gru = torch.nn.GRU(n_in, hidden, batch_first=True)
+        self.head = torch.nn.Linear(hidden, 2)                         # -> mu_t, raw variance
+        self.log_sx2 = torch.nn.Parameter(torch.tensor(math.log(0.05)))   # transition noise
+        self.log_sy2 = torch.nn.Parameter(torch.tensor(math.log(0.05)))   # emission (Student-t) scale
+
+    def encode(self, rnn_in):
+        """q(x_t) = N(mu_t, var_t) from the GRU; x_t only depends on inputs up to day t."""
+        h, _ = self.gru(rnn_in)
+        out = self.head(h)
+        return out[..., 0], torch.nn.functional.softplus(out[..., 1]) + 1e-4
+
+    def lagged(self, x, seas):
+        """x (..., T) -> transition inputs (..., T-L, L+2) for days t = L..T-1."""
+        T = x.size(-1)
+        lags = [x[..., self.L - k: T - k] for k in range(1, self.L + 1)]     # x_{t-1}, ..., x_{t-L}
+        s = seas[self.L:].expand(*x.shape[:-1], T - self.L, 2)
+        return torch.cat([torch.stack(lags, -1), s], -1)
+\end{lstlisting}
+
+\subsection{O ELBO}
+Implementa \cref{eq:elbo}. \code{student_t_elbo_terms} é a mesma função do Modelo~1, aqui devolvendo os termos por dia para aplicar a máscara.
+\begin{lstlisting}[firstnumber=last]
+def student_t_elbo_terms(y, m, v, log_sigma2, nu):
+    """Same function as Model 1: E_q[log N(y|f, s2/tau)], KL(q(tau)||p(tau)), E[tau]."""
+    s2 = log_sigma2.exp()
+    r = ((y - m) ** 2 + v) / s2
+    a = torch.full_like(y, (nu + 1) / 2)
+    b = (nu / 2 + r / 2).detach()
+    E_tau, E_logtau = a / b, torch.digamma(a) - b.log()
+    ell = -0.5 * torch.log(2 * math.pi * s2) + 0.5 * E_logtau - 0.5 * E_tau * r
+    prior = Gamma(torch.full_like(a, nu / 2), torch.full_like(a, nu / 2))
+    return ell, kl_divergence(Gamma(a, b), prior), E_tau
+
+
+def elbo(model, rnn_in, y, mask, seas, n_total):
+    """One-sample Monte Carlo ELBO for a batch of stations (sequences already cut to treino)."""
+    mu, var = model.encode(rnn_in)                                      # (B, T)
+    x = mu + var.sqrt() * torch.randn_like(mu)                          # reparameterization
+    # transition: E_q[log N(x_t | f(x_hat_t), sx2)], f ~ q(f | x_hat_t)
+    a, b = model.transition.moments(model.lagged(x, seas))
+    sx2 = model.log_sx2.exp()
+    xt = x[:, model.L:]
+    trans = -0.5 * (math.log(2 * math.pi) + torch.log(sx2) + ((xt - a) ** 2 + b) / sx2)
+    first = -0.5 * (math.log(2 * math.pi) + x[:, :model.L] ** 2)        # p(x_t) = N(0, 1) for t < L
+    entropy = 0.5 * torch.log(2 * math.pi * math.e * var)
+    # emission: Student-t, only on visible training days
+    c, d = model.emission.moments(x.unsqueeze(-1))
+    ell, kl_tau, _ = student_t_elbo_terms(y, c, d, model.log_sy2, model.nu)
+    local = trans.sum() + first.sum() + entropy.sum() + ((ell - kl_tau) * mask).sum()
+    kl_u = model.transition.variational_strategy.kl_divergence() + model.emission.variational_strategy.kl_divergence()
+    return (n_total / rnn_in.size(0)) * local - kl_u
+\end{lstlisting}
+
+\subsection{Etapa A}
+\begin{lstlisting}[firstnumber=last]
+def fit_stage_a(rgp, t_train_end, lags=2, n_inducing=64, hidden=32, nu=4.0, iters=1000, lr=0.01,
+                batch=16, seed=0):
+    torch.manual_seed(seed)
+    T = t_train_end + 1                                                 # days 0..t_train_end
+    rnn_in = torch.as_tensor(rgp["rnn_in"][:, :T])
+    y = torch.as_tensor(rgp["y"][:, :T])
+    mask = torch.as_tensor(rgp["fit_mask"][:, :T])
+    seas = torch.as_tensor(rgp["sazonal"][:T])
+    S = rnn_in.size(0)
+    model = RGPt(lags, n_inducing, hidden, nu, n_in=rnn_in.size(-1))
+    opt = torch.optim.Adam(model.parameters(), lr=lr)
+    n_terms = float(S * T)
+    history = []
+    for it in range(iters):
+        idx = torch.randperm(S)[:batch]
+        loss = -elbo(model, rnn_in[idx], y[idx], mask[idx], seas, S) / n_terms
+        opt.zero_grad(); loss.backward(); opt.step()
+        history.append(loss.item())
+    model.eval()
+    return model, history
+\end{lstlisting}
+\noindent A sequência é cortada no último dia do treino antes de qualquer conta: a GRU nunca lê validação nem teste durante o treino.
+
+\subsection{Etapa B: um passo, simulação livre e saídas}
+\begin{lstlisting}[firstnumber=last]
+@torch.no_grad()
+def step(model, hist, s):
+    """One transition + emission. hist (..., L) = samples of [x_{t-1}, ..., x_{t-L}]; s (..., 2) = calendar
+    of day t. Returns samples of x_t and of g(x_t) (before the Student-t observation noise)."""
+    a, b = model.transition.moments(torch.cat([hist, s], -1))
+    x_new = a + b.sqrt() * torch.randn_like(a) + model.log_sx2.exp().sqrt() * torch.randn_like(a)
+    c, d = model.emission.moments(x_new.unsqueeze(-1))
+    return x_new, c + d.sqrt() * torch.randn_like(c)
+
+
+def add_noise(model, g):
+    """y = g + sigma_y * t_nu."""
+    return g + model.log_sy2.exp().sqrt() * StudentT(model.nu).sample(g.shape)
+
+
+@torch.no_grad()
+def propagate(model, x_hist, seas_future, n_steps):
+    """Free simulation. x_hist: (J, ..., L) samples of [x_o, x_{o-1}, ..., x_{o-L+1}];
+    seas_future: (n_steps, 2) calendar of days o+1..o+n_steps. Returns y samples (J, ..., n_steps)."""
+    hist, ys = x_hist, []
+    for k in range(n_steps):
+        x_new, g = step(model, hist, seas_future[k].expand(*hist.shape[:-1], 2))
+        ys.append(add_noise(model, g))
+        hist = torch.cat([x_new.unsqueeze(-1), hist[..., :-1]], -1)          # shift the lags
+    return torch.stack(ys, -1)
+
+
+@torch.no_grad()
+def history_samples(mu, var, t_end, L, J):
+    """Samples (J, S, L) of [x_{t_end}, ..., x_{t_end-L+1}] from q(x)."""
+    idx = torch.arange(t_end, t_end - L, -1)
+    m, v = mu[:, idx], var[:, idx]
+    return m + v.sqrt() * torch.randn(J, *m.shape)
+\end{lstlisting}
+
+\begin{lstlisting}[firstnumber=last]
+@torch.no_grad()
+def run_block(model, rgp, block, J=200, chunk=64):
+    """One-step-ahead prediction for every day of ``block`` (all stations): for day t,
+    q(x_{t-1..t-L}) comes from the GRU, which only read days up to t-1."""
+    days = np.flatnonzero(rgp["split"] == block)
+    days = days[days >= model.L]
+    t_end = days.max()
+    mu, var = model.encode(torch.as_tensor(rgp["rnn_in"][:, : t_end + 1]))   # causal: no day after t_end
+    seas = torch.as_tensor(rgp["sazonal"])
+    sy = model.log_sy2.exp().sqrt()
+    rows = []
+    for start in range(0, len(days), chunk):
+        dd = torch.as_tensor(days[start:start + chunk])
+        lag_idx = dd[:, None] - torch.arange(1, model.L + 1)[None, :]          # (n, L): t-1, ..., t-L
+        m, v = mu[:, lag_idx], var[:, lag_idx]                                  # (S, n, L)
+        hist = m + v.sqrt() * torch.randn(J, *m.shape)
+        _, g = step(model, hist, seas[dd].expand(J, mu.size(0), -1, -1))     # g(x_t) samples: (J, S, n)
+        ys = add_noise(model, g)
+        y_obs = torch.as_tensor(rgp["y"][:, dd])
+        vis = torch.as_tensor(rgp["mask"][:, dd]) == 1
+        hid = torch.as_tensor(rgp["eval_masks"][block][:, dd]) == 1
+        r = ((g - y_obs) ** 2).mean(0) / sy ** 2                                # r_t = E[(y_t - g_t)^2] / sy2
+        escore = torch.where(vis, (model.nu + r) / (model.nu + 1), torch.tensor(float("nan")))
+        y_true = torch.as_tensor(np.nan_to_num(rgp["y_true"][:, dd]))
+        lp = StudentT(model.nu, loc=g, scale=sy).log_prob(y_true).logsumexp(0) - math.log(J)
+        logp = torch.where(hid, lp, torch.tensor(float("nan")))                 # evaluation only
+        for s_i, sid in enumerate(rgp["sensors"]):
+            rows.append(pd.DataFrame({
+                "sensor_id": sid, "t": dd.numpy(), "media": ys[:, s_i].mean(0).numpy(),
+                "q025": ys[:, s_i].quantile(0.025, 0).numpy(), "q975": ys[:, s_i].quantile(0.975, 0).numpy(),
+                "escore": escore[s_i].numpy(), "logp": logp[s_i].numpy()}))
+    return pd.concat(rows, ignore_index=True)
+
+
+@torch.no_grad()
+def run_forecast(model, rgp, alvos, J=200):
+    """Free simulation from each origin; one GRU pass is enough because the GRU is causal."""
+    mu, var = model.encode(torch.as_tensor(rgp["rnn_in"]))
+    seas = torch.as_tensor(rgp["sazonal"])
+    T = seas.size(0)
+    sid_pos = {s: i for i, s in enumerate(rgp["sensors"])}
+    rows = []
+    for origem, g in alvos.groupby("origem"):
+        h_max = int(g["h"].max())
+        hist = history_samples(mu, var, origem, model.L, J)                  # (J, S, L)
+        steps = min(h_max, T - 1 - origem)
+        ys = propagate(model, hist, seas[origem + 1: origem + 1 + steps], steps)   # (J, S, steps)
+        k = torch.as_tensor(g["h"].values - 1)
+        s = torch.as_tensor(g["sensor_id"].map(sid_pos).values)
+        draws = ys[:, s, k]                                                    # (J, n_targets)
+        rows.append(pd.DataFrame({"sensor_id": g["sensor_id"].values, "origem": origem, "h": g["h"].values,
+                                  "media": draws.mean(0).numpy(), "q025": draws.quantile(0.025, 0).numpy(),
+                                  "q975": draws.quantile(0.975, 0).numpy()}))
+    return pd.concat(rows, ignore_index=True)
+\end{lstlisting}
+
+\begin{nocodigo}[: teste de causalidade]
+\code{run_forecast} roda a GRU uma vez sobre a série toda e lê $q(x)$ só até a origem. Para confirmar que isso equivale a cortar a série na origem, compare \code{model.encode} sobre \code{rgp["rnn_in"]} e sobre \code{rgp_forecast_inputs(rgp, o, (1, 7, 30))["rnn_in"]}: as médias até $o$ devem ser idênticas. No teste, a diferença máxima foi 0. Vale manter esse teste no notebook.
+\end{nocodigo}
+
+\subsection{Rodando sobre a \texttt{serie} (notebook \texttt{08\_modelo2\_rgp})}
+
+\paragraph{Seleção na validação.} Um laço sobre candidatos; só \code{validacao} é medida.
+\begin{lstlisting}
+import itertools
+from src.model_inputs import rgp_inputs, add_seasonal_channels
+from src.forecast import ForecastConfig, forecast_targets
+from src.evaluation import reconstruction_metrics, forecast_metrics
+
+rgp = add_seasonal_channels(rgp_inputs(serie), serie)
+alvos = forecast_targets(serie, ForecastConfig())
+t_train_end = int(np.flatnonzero(rgp["split"] == "treino").max())
+
+resultados = []
+for nu, L, M in itertools.product([3.0, 5.0, 10.0], [1, 2, 4], [32, 64]):
+    model, hist = fit_stage_a(rgp, t_train_end, lags=L, n_inducing=M, nu=nu, iters=1000)
+    out = run_block(model, rgp, "validacao")
+    prev = run_forecast(model, rgp, alvos[alvos["split"] == "validacao"])
+    rec = reconstruction_metrics(serie, out, split="validacao")
+    fc = forecast_metrics(alvos, prev, split="validacao")
+    resultados.append({"nu": nu, "L": L, "M": M, "nlpd": rec["nlpd"],
+                       "is_forecast": fc["interval_score"].mean(), "rmse_h1": fc.loc[1, "rmse"]})
+resultados = pd.DataFrame(resultados)   # choose with the criterion declared before running
+\end{lstlisting}
+
+\paragraph{Rodada final, calibração e teste.} Com o candidato escolhido:
+\begin{lstlisting}
+from src.evaluation import (threshold_from_calibration, add_alerts, conformal_factor, apply_conformal,
+                            forecast_conformal_factors, apply_forecast_conformal,
+                            detection_metrics, detection_by_group)
+
+model, hist = fit_stage_a(rgp, t_train_end, lags=2, n_inducing=64, nu=5.0, iters=2000)   # chosen candidate
+out = pd.concat([run_block(model, rgp, b) for b in ("treino", "validacao", "calibracao", "teste")],
+                ignore_index=True)
+prev = run_forecast(model, rgp, alvos)
+
+limiar = threshold_from_calibration(serie, out, quantile=0.99)                 # 6. calibration
+out = apply_conformal(add_alerts(out, limiar), conformal_factor(serie, out))
+prev = apply_forecast_conformal(prev, forecast_conformal_factors(alvos, prev))
+
+print(reconstruction_metrics(serie, out, split="teste"))                       # 7. test, once
+print(detection_metrics(serie, out, limiar, split="teste"))
+print(detection_by_group(serie, out, limiar, split="teste"))
+print(forecast_metrics(alvos, prev, split="teste"))
+
+pasta = EXPORT_ROOT / NOME / "modelo2_rgp"
+out.to_parquet(pasta / "resultados.parquet"); prev.to_parquet(pasta / "forecast.parquet")
+\end{lstlisting}
+
+\subsection{Custo e resultado do teste sintético}
+
+Com seis estações sintéticas (CPU), 300 iterações da Etapa A levaram cerca de 4 minutos. Os quatro blocos e as 80 origens da Etapa B levaram cerca de 40~s. Cada iteração processa a sequência inteira do treino (3.506 dias) de um minibatch de estações. Para 200 estações com minibatch 16, espere da ordem de 1 a 2~s por iteração. Para acelerar, dá para treinar em trechos de, por exemplo, 365 dias, com alguns dias de ``aquecimento'' da GRU antes de cada trecho.
+
+Nos dados sintéticos (dinâmica AR(1) + sazonalidade), o modelo superou a persistência no forecast de teste em todos os horizontes, com cobertura de 95\% próxima do nominal depois do conformal. Isso só mostra que o código está correto, não que o modelo é bom em dados reais.
+
+% =====================================================================
+\section{Decisões em aberto e cuidados}
+\label{sec:decisoes}
+
+\begin{enumerate}
+  \item \textbf{Defasagens $L$.} $L=1$ é um processo de Markov de primeira ordem; $L=2$ permite ``inércia'' (subida continua subindo). O ARD indica quais defasagens importam. Candidatos: $\{1,2,4\}$.
+  \item \textbf{Emissão GP ou identidade.} Se $s_g^2$ cair a quase zero no treino, $g$ é a identidade e o modelo vira um GP-RLARX robusto (Mattos et al., 2017, Seç.~3). Pode-se testar as duas versões na validação.
+  \item \textbf{GRU lendo $y$.} É a adaptação mais importante. O risco é a GRU ``seguir'' anomalias, empurrando $\mu_t$ para perto de um valor absurdo. Isso pesa nos dias \emph{seguintes} (o próprio dia é pontuado sem ser lido). O termo de transição do ELBO penaliza estados que pulam; vale inspecionar $\mu_t$ em volta dos maiores escores.
+  \item \textbf{Estações compartilhando GPs.} Um único $f$ e um único $g$ para todas as estações supõem dinâmica parecida na escala padronizada. Se a validação mostrar estações muito diferentes, uma extensão é dar à GRU e à transição um vetor que identifica a estação.
+  \item \textbf{Imputação assimétrica.} Só o passado é usado. Uma GRU bidirecional resolveria isso para a reconstrução, mas quebraria a causalidade do forecast e do escore. Se for usada, deve ser só na reconstrução e declarada.
+  \item \textbf{Critério de seleção.} Declarar antes de rodar (por exemplo, NLPD de imputação; empate desfeito pelo interval score do forecast), igual para os três modelos.
+  \item \textbf{Conformal em série temporal.} Mesma ressalva dos outros modelos; ACI (Gibbs \& Candès, 2021) como alternativa.
+\end{enumerate}
+
+% =====================================================================
+\begin{thebibliography}{99}\small
+
+\bibitem{gardner2018}
+GARDNER, J. R.; PLEISS, G.; BINDEL, D.; WEINBERGER, K. Q.; WILSON, A. G.
+GPyTorch: blackbox matrix-matrix Gaussian process inference with GPU acceleration.
+In: \textit{Advances in Neural Information Processing Systems 31 (NeurIPS)}, 2018.
+
+\bibitem{gibbs2021}
+GIBBS, I.; CANDÈS, E. Adaptive conformal inference under distribution shift.
+In: \textit{Advances in Neural Information Processing Systems 34 (NeurIPS)}, 2021.
+
+\bibitem{girard2003}
+GIRARD, A.; RASMUSSEN, C. E.; QUIÑONERO-CANDELA, J.; MURRAY-SMITH, R.
+Gaussian process priors with uncertain inputs: application to multiple-step ahead time series forecasting.
+In: \textit{Advances in Neural Information Processing Systems 15}, 2003.
+
+\bibitem{gneiting2007}
+GNEITING, T.; RAFTERY, A. E. Strictly proper scoring rules, prediction, and estimation.
+\textit{Journal of the American Statistical Association}, v.~102, n.~477, p.~359--378, 2007.
+
+\bibitem{hensman2013}
+HENSMAN, J.; FUSI, N.; LAWRENCE, N. D. Gaussian processes for big data.
+In: \textit{Proceedings of the 29th Conference on Uncertainty in Artificial Intelligence (UAI)}, 2013.
+
+\bibitem{krishnan2017}
+KRISHNAN, R. G.; SHALIT, U.; SONTAG, D. Structured inference networks for nonlinear state space models.
+In: \textit{Proceedings of the 31st AAAI Conference on Artificial Intelligence}, 2017.
+
+\bibitem{mattos2016}
+MATTOS, C. L. C.; DAI, Z.; DAMIANOU, A.; FORTH, J.; BARRETO, G. A.; LAWRENCE, N. D.
+Recurrent Gaussian processes.
+In: \textit{International Conference on Learning Representations (ICLR)}, 2016.
+
+\bibitem{mattos2017jpc}
+MATTOS, C. L. C.; DAI, Z.; DAMIANOU, A.; BARRETO, G. A.; LAWRENCE, N. D.
+Deep recurrent Gaussian processes for outlier-robust system identification.
+\textit{Journal of Process Control}, v.~60, p.~82--94, 2017.
+
+\bibitem{mattos2019}
+MATTOS, C. L. C.; BARRETO, G. A. A stochastic variational framework for recurrent Gaussian process models.
+\textit{Neural Networks}, v.~112, p.~54--72, 2019.
+
+\bibitem{rasmussen2006}
+RASMUSSEN, C. E.; WILLIAMS, C. K. I. \textit{Gaussian processes for machine learning}. Cambridge: MIT Press, 2006.
+
+\bibitem{salimbeni2017}
+SALIMBENI, H.; DEISENROTH, M. Doubly stochastic variational inference for deep Gaussian processes.
+In: \textit{Advances in Neural Information Processing Systems 30 (NeurIPS)}, 2017.
+
+\bibitem{shafer2008}
+SHAFER, G.; VOVK, V. A tutorial on conformal prediction.
+\textit{Journal of Machine Learning Research}, v.~9, p.~371--421, 2008.
+
+\bibitem{titsias2009}
+TITSIAS, M. Variational learning of inducing variables in sparse Gaussian processes.
+In: \textit{Proceedings of the 12th International Conference on Artificial Intelligence and Statistics (AISTATS)}, 2009.
+
+\end{thebibliography}
+
+\end{document}

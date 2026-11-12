@@ -1,0 +1,789 @@
+\documentclass[11pt,a4paper]{article}
+
+% ------------------------------------------------------------------ pacotes
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,array,tabularx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,fit,backgrounds}
+\usepackage[most]{tcolorbox}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage[brazilian]{cleveref}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\parskip}{4pt}
+\setlength{\emergencystretch}{3em}
+
+% ------------------------------------------------------------------ caixas
+\newtcolorbox{intuicao}[1][]{colback=blue!4,colframe=blue!45!black,fonttitle=\bfseries,
+  title={Intuição#1},sharp corners,boxrule=0.6pt,left=6pt,right=6pt}
+\newtcolorbox{nocodigo}[1][]{colback=green!4,colframe=green!40!black,fonttitle=\bfseries,
+  title={No código#1},sharp corners,boxrule=0.6pt,left=6pt,right=6pt}
+\newtcolorbox{atencao}[1][]{colback=red!4,colframe=red!50!black,fonttitle=\bfseries,
+  title={Atenção#1},sharp corners,boxrule=0.6pt,left=6pt,right=6pt}
+\newtcolorbox{dareferencia}[1][]{colback=orange!5,colframe=orange!60!black,fonttitle=\bfseries,
+  title={De onde vem#1},sharp corners,boxrule=0.6pt,left=6pt,right=6pt}
+
+% ------------------------------------------------------------------ código
+\lstdefinestyle{py}{language=Python,basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{blue!60!black}\bfseries,commentstyle=\color{green!45!black},
+  stringstyle=\color{red!55!black},showstringspaces=false,breaklines=true,
+  frame=single,rulecolor=\color{black!25},backgroundcolor=\color{black!2},
+  numbers=left,numberstyle=\tiny\color{black!50},xleftmargin=1.6em,framexleftmargin=1.4em,
+  columns=fullflexible,keepspaces=true}
+\lstset{style=py}
+
+% ------------------------------------------------------------------ notação
+\newcommand{\N}{\mathcal{N}}
+\newcommand{\Ga}{\operatorname{Gamma}}
+\newcommand{\St}{\operatorname{St}}
+\newcommand{\KL}{\operatorname{KL}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\by}{\mathbf{y}}
+\newcommand{\bx}{\mathbf{x}}
+\newcommand{\bu}{\mathbf{u}}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+
+\title{\textbf{Modelo 3: Bayesian GPLVM em janelas semanais}\\[2pt]
+\large Conceitos, referências, fluxo e implementação sobre a \texttt{serie} do repositório \texttt{usgs\_streamflow}}
+\author{Aprendizagem de Máquina Probabilística --- MDCC/UFC, 2026.2}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent Este documento descreve o Modelo~3 do trabalho: um \textit{Gaussian Process Latent Variable Model} Bayesiano aplicado a janelas de 7 dias. Cada janela é resumida por um \emph{código} de poucas dimensões, e um GP ``decodifica'' o código de volta nos 7 valores. Uma janela que o modelo não consegue explicar bem com nenhum código recebe escore alto de anomalia. Dias faltantes de uma janela são reconstruídos a partir do código inferido com os outros dias. Para o forecast, uma dinâmica simples sobre a sequência de códigos (a ``opção b'' do README) projeta o código das semanas seguintes. O texto explica cada conceito antes da equação, diz o que vem de cada referência e o que é adaptação do grupo, e termina com o código completo que lê a \code{serie} e produz as saídas no formato de \code{src/evaluation.py}. O código foi executado de ponta a ponta com dados sintéticos no formato da \code{serie}.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+% =====================================================================
+\section{O modelo em uma página}
+\label{sec:visao}
+
+Os Modelos 1 e 2 olham um dia de cada vez. O Modelo~3 olha uma \textbf{semana inteira} como um único objeto: um vetor $\by_n\in\mathbb R^7$. A pergunta passa a ser ``esta semana tem uma forma plausível para este rio?''.
+
+\begin{equation}
+  \underbrace{\bx_n\in\mathbb R^Q}_{\text{código da janela}}
+  \;\xrightarrow{\ \ \mathbf f=(f_1,\dots,f_7)\ \text{(GPs)}\ \ }\;
+  \underbrace{\big(f_1(\bx_n),\dots,f_7(\bx_n)\big)}_{\text{forma típica}}
+  \;+\;\underbrace{\boldsymbol\epsilon_n}_{\text{Student-}t}
+  \;=\;\by_n .
+\end{equation}
+
+\begin{itemize}
+  \item $\bx_n$ é um \textbf{código latente} com $Q$ números (2 a 5). Ele resume ``que tipo de semana é esta'': subida de cheia, recessão lenta, estiagem estável, etc.
+  \item $f_d$ é um GP que diz qual é o valor do dia $d$ da janela para cada código. Juntos, os 7 GPs formam o \textbf{decodificador}.
+  \item O ruído é \textbf{Student-\textit{t}}, como nos outros modelos: um dia estranho dentro de uma semana normal não distorce o código.
+\end{itemize}
+
+Quatro ideias fazem o modelo funcionar:
+\begin{enumerate}
+  \item \textbf{Redução de dimensão não linear.} 7 números viram $Q$. É o PCA probabilístico (Tipping \& Bishop, 1999) com o mapa linear trocado por GPs (Lawrence, 2005).
+  \item \textbf{Códigos com incerteza.} Cada janela tem uma \emph{distribuição} $q(\bx_n)$, não um ponto. É isso que torna o GPLVM ``Bayesiano'' e dá um ELBO por janela (Titsias \& Lawrence, 2010).
+  \item \textbf{Máscara.} Dias faltantes simplesmente não entram na verossimilhança. O código é inferido com os dias que existem e decodificado nos que faltam (Lalchand et al., 2022).
+  \item \textbf{Dinâmica nos códigos (opção b).} O GPLVM não tem tempo. Para prever, ajusta-se uma dinâmica $\bx_{k+1}=A\bx_k+B\,\text{sazonal}_{k+1}+\mathbf c+\boldsymbol\eta$ sobre a sequência de códigos. \emph{(Adaptação do grupo; Damianou et al., 2011, é a versão completa dessa ideia.)}
+\end{enumerate}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw,rounded corners=2pt,align=center,font=\small,minimum height=1.0cm,text width=3.2cm,fill=#1},
+  box/.default=white, arr/.style={-{Stealth[length=2.2mm]},thick}]
+\node[box=black!5] (dados) {\textbf{\code{gplvm_inputs}}\\ janelas de 7 dias\\ dentro de cada bloco};
+\node[box=blue!8,right=0.7cm of dados] (A) {\textbf{Etapa A}\\ decodificador, $\sigma^2$ e $q(\bx_n)$ do \code{treino}};
+\node[box=orange!10,right=0.7cm of A] (val) {\textbf{Seleção}\\ $Q$, $M$, $\nu$ pela \code{validacao}};
+\node[box=green!8,below=0.9cm of A] (B1) {\textbf{Etapa B (blocos)}\\ só $q(\bx_n)$ das janelas novas; reconstrução e escore};
+\node[box=green!8,below=0.9cm of val] (B2) {\textbf{Opção b (forecast)}\\ códigos da sequência + dinâmica + decodificação};
+\node[box=black!5,below=0.9cm of B1] (out) {\textbf{saídas}\\ \code{out} e \code{prev}};
+\node[box=red!7,below=0.9cm of B2] (cal) {\textbf{Calibração}\\ limiar e fatores conformais};
+\node[box=red!12,left=0.7cm of out] (te) {\textbf{Teste}\\ métricas, uma vez};
+\draw[arr] (dados)--(A); \draw[arr] (A)--(val);
+\draw[arr] (val)--(B2); \draw[arr] (val.south west)--(B1.north east);
+\draw[arr] (B1)--(out); \draw[arr] (B2.south west)--(out.north east);
+\draw[arr] (out)--(cal);
+\draw[arr] (cal.south) -- ++(0,-0.35) -| (te.south);
+\end{tikzpicture}
+\caption{Fluxo do Modelo~3. Na Etapa B, o decodificador fica congelado e só os códigos das janelas novas são ajustados, cada um com os dias da própria janela.}
+\label{fig:fluxo}
+\end{figure}
+
+% =====================================================================
+\section{Os dados que o modelo recebe}
+\label{sec:dados}
+
+\subsection{Duas montagens de janelas}
+
+O repositório monta janelas de duas formas, e o Modelo~3 usa as duas:
+
+\begin{center}
+\small
+\begin{tabular}{p{3.4cm} p{5.6cm} p{5.2cm}}
+\toprule
+& \code{gplvm_inputs(serie, window=7)} & \code{gplvm_sequence(serie, window=7)}\\
+\midrule
+para quê & ajuste, reconstrução e escore & dinâmica e forecast (opção b)\\
+grade & dentro de cada bloco e estação; nunca atravessa dois blocos & uma grade de calendário única para todas as estações\\
+janelas descartadas & mais de 50\% sem valor; sobra no fim do bloco & nenhuma (a sequência fica completa)\\
+formas & \code{Y}, \code{mask}, \code{Y_true}, \code{hidden}, \code{t_idx}: $(N,7)$; \code{meta}: estação e bloco & as mesmas chaves com forma $(S,K,7)$; \code{split}, \code{sazonal}: $(K,\cdot)$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{intuicao}[: o 0 e a máscara]
+Como no Modelo~2, uma célula sem valor visível vira 0 em \code{Y} e 0 em \code{mask}. O ELBO multiplica cada termo pela máscara, então esse 0 nunca é ``visto''. \code{Y_true} e \code{hidden} existem só para medir a reconstrução nos dias escondidos.
+\end{intuicao}
+
+\subsection{Um exemplo de janela}
+
+Uma janela da validação (valores inventados):
+
+\begin{center}
+\footnotesize
+\begin{tabular}{l ccccccc}
+\toprule
+posição $d$ & 1 & 2 & 3 & 4 & 5 & 6 & 7\\
+\midrule
+\code{t_idx} & 3506 & 3507 & 3508 & 3509 & 3510 & 3511 & 3512\\
+\code{Y} & $-0{,}44$ & 0 & $-0{,}47$ & $-0{,}50$ & $-0{,}51$ & 0 & $-0{,}55$\\
+\code{mask} & 1 & 0 & 1 & 1 & 1 & 0 & 1\\
+\code{hidden} & 0 & 1 & 0 & 0 & 0 & 0 & 0\\
+\code{Y_true} & $-0{,}44$ & $-0{,}45$ & $-0{,}47$ & $-0{,}50$ & $-0{,}51$ & NaN & $-0{,}55$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent É a primeira janela da validação (começa no primeiro dia do bloco). O dia 2 está escondido (o valor existe, mas o modelo não pode lê-lo). O dia 6 não tem medição. O código $\bx_n$ é inferido só com os dias 1, 3, 4, 5 e 7, e depois decodificado nos sete. A previsão do dia 2 é comparada com $-0{,}45$; a do dia 6 não é avaliada.
+
+% =====================================================================
+\section{Conceitos}
+\label{sec:conceitos}
+
+\subsection{De PCA a GPLVM: o que é um código latente}
+
+\begin{intuicao}
+Semanas de um mesmo rio não são quaisquer vetores de 7 números: elas seguem poucos padrões (subida, pico, recessão, estiagem). O PCA probabilístico supõe que cada semana é uma combinação \emph{linear} de poucos padrões: $\by_n=W\bx_n+\boldsymbol\epsilon$. O GPLVM troca o $W$ linear por funções suaves desconhecidas, com um GP sobre elas. Assim, o código pode descrever formas curvas (por exemplo, recessão exponencial) que um mapa linear não capta.
+\end{intuicao}
+
+\begin{dareferencia}[: PPCA e GPLVM]
+Tipping \& Bishop (1999) dão o PCA probabilístico, com $\bx_n\sim\N(0,I)$ e mapa linear. Lawrence (2005) mostra que, marginalizando $W$ em vez de $\bx$, chega-se a um GP com kernel linear, e propõe kernels não lineares: o GPLVM. Na versão original, os códigos são pontos (estimativa MAP).
+\end{dareferencia}
+
+\subsection{O modelo gerador}
+\label{sec:gerador}
+
+Para cada janela $n$ e posição $d\in\{1,\dots,W\}$, com $W=7$:
+\begin{align}
+  \bx_n &\sim \N(\mathbf 0,\ I_Q), \label{eq:prior}\\
+  f_d &\sim \mathcal{GP}\big(c_d,\ k\big),\qquad d=1,\dots,W, \\
+  y_{nd}\mid f_d,\bx_n,\tau_{nd} &\sim \N\Big(f_d(\bx_n),\ \frac{\sigma^2}{\tau_{nd}}\Big),\qquad \tau_{nd}\sim\Ga\big(\tfrac\nu2,\tfrac\nu2\big). \label{eq:lik}
+\end{align}
+A Student-\textit{t} é a mesma mistura dos Modelos 1 e 2: cada célula tem seu peso $\tau_{nd}$.
+
+\subsection{O kernel no espaço latente}
+\label{sec:kernel}
+
+\begin{equation}
+  k(\bx,\bx')=s^2\exp\Big(-\frac12\sum_{q=1}^Q\frac{(x_q-x'_q)^2}{\ell_q^2}\Big),
+  \qquad c_d=\text{constante da posição } d .
+  \label{eq:kernel}
+\end{equation}
+\begin{itemize}
+  \item \textbf{O kernel não está no tempo}, e sim no espaço dos códigos: duas semanas com códigos próximos têm formas parecidas.
+  \item \textbf{ARD.} Cada dimensão latente tem seu $\ell_q$. Se uma dimensão não ajuda, $\ell_q$ cresce e ela é ``desligada''. Por isso, pode-se escolher $Q$ com folga (por exemplo, 5) e deixar o modelo decidir quantas usar.
+  \item \textbf{Kernel compartilhado, $q(\bu_d)$ próprio.} As 7 posições usam o mesmo kernel (a mesma noção de ``semanas parecidas''), mas cada uma tem sua média $c_d$ e seus valores de indução.
+\end{itemize}
+
+\begin{dareferencia}[: ARD]
+Titsias \& Lawrence (2010, Eq.~3) usam exatamente o RBF com ARD para selecionar automaticamente a dimensão latente. O código da branch \code{KaylanyMeneses} usa um kernel por posição; as duas escolhas são válidas, e a do artigo tem menos parâmetros.
+\end{dareferencia}
+
+\subsection{O que torna o GPLVM ``Bayesiano''}
+\label{sec:bayes}
+
+\begin{intuicao}
+No GPLVM original, cada código é um ponto escolhido para ajustar bem os dados, o que tende a sobreajustar e não dá incerteza. No Bayesian GPLVM, cada código é uma distribuição $q(\bx_n)=\N(\boldsymbol\mu_n,\operatorname{diag}\mathbf s_n^2)$. O preço de afastar $q(\bx_n)$ da priori $\N(0,I)$ entra no ELBO como uma KL. Isso regulariza os códigos e dá, para cada janela, um número que mede o quanto ela é explicável: o próprio ELBO da janela.
+\end{intuicao}
+
+As variáveis latentes são os códigos $\{\bx_n\}$, os valores de indução $\{\bu_d\}$ (um vetor por posição, em pontos $\mathbf Z\subset\mathbb R^Q$) e os pesos $\{\tau_{nd}\}$. A aproximação é
+\begin{equation}
+  q = \prod_{n}\N\big(\bx_n\mid\boldsymbol\mu_n,\operatorname{diag}\mathbf s_n^2\big)\;\prod_d q(\bu_d)\;\prod_{n,d}q(\tau_{nd}),
+  \qquad q(\bu_d)=\N(\mathbf m_d,\mathbf S_d).
+\end{equation}
+Dado $\bx_n$, o valor de cada GP sai da fórmula esparsa de sempre:
+\begin{equation}
+  \begin{gathered}
+  q\big(f_d(\bx_n)\big)=\N(a_{nd},b_{nd}),\qquad
+  a_{nd}=c_d+\mathbf k_{n}^\top\mathbf K_{MM}^{-1}(\mathbf m_d-c_d\mathbf 1),\\
+  b_{nd}=k_{nn}-\mathbf k_n^\top\mathbf K_{MM}^{-1}\mathbf k_n+\mathbf k_n^\top\mathbf K_{MM}^{-1}\mathbf S_d\mathbf K_{MM}^{-1}\mathbf k_n .
+  \end{gathered}
+  \label{eq:qf}
+\end{equation}
+
+\subsection{O ELBO, janela por janela}
+\label{sec:elbo}
+
+\begin{equation}
+\boxed{
+\begin{aligned}
+  \mathcal L&=\sum_n \mathcal L_n-\sum_d\KL\big(q(\bu_d)\|p(\bu_d)\big),\\
+  \mathcal L_n&=\sum_{d} m_{nd}\Big(\E_{q}\Big[\log\N\Big(y_{nd}\,\Big|\,f_d(\bx_n),\tfrac{\sigma^2}{\tau_{nd}}\Big)\Big]-\KL\big(q(\tau_{nd})\|p(\tau_{nd})\big)\Big)-\KL\big(q(\bx_n)\|\N(0,I)\big)
+\end{aligned}}
+  \label{eq:elbo}
+\end{equation}
+$\mathcal L_n$ é o \textbf{ELBO da janela} $n$.
+\begin{itemize}
+  \item $m_{nd}$ é a máscara: células sem valor visível não contribuem.
+  \item O valor esperado sobre $q(\bx_n)$ é feito com amostras: $\bx_n=\boldsymbol\mu_n+\mathbf s_n\odot\boldsymbol\varepsilon$. Dado $\bx_n$, o valor esperado sobre $f_d$ e $\tau_{nd}$ tem forma fechada (a mesma \code{student_t_elbo_terms} dos outros modelos).
+  \item O ELBO é uma soma sobre janelas. Isso permite minibatches: os termos locais são multiplicados por $N/B$.
+\end{itemize}
+
+\begin{dareferencia}[: o bound e a máscara]
+Titsias \& Lawrence (2010, Eqs.~7--9 e Seção~3.2) calculam o valor esperado sobre $q(\bx)$ analiticamente, com as estatísticas $\Psi$, válido para RBF e ruído Gaussiano. Lalchand et al.\ (2022, Seção~3.2.1, Eqs.~7, 10 e 11) mostram que, com $q(\bu)$ explícito e minibatches, basta amostrar $\bx_n$ (reparametrização) e usar a marginal $q(f_d\mid\bx_n)$. É isso que permite a verossimilhança Student-\textit{t}. A Seção~3.6 (Eq.~13) do mesmo artigo justifica a máscara: as dimensões faltantes de cada ponto são marginalizadas e somem do ELBO.
+\end{dareferencia}
+
+\subsection{Janelas novas: inferir só o código}
+\label{sec:novas}
+
+Depois da Etapa A, o decodificador (kernel, $c_d$, $\sigma^2$, $\mathbf Z$, $q(\bu_d)$) fica congelado. Para uma janela nova (de validação, calibração, teste ou da sequência do forecast), só se otimiza $q(\bx_\ast)$, maximizando $\mathcal L_\ast$ de \cref{eq:elbo} com as células visíveis daquela janela. O ponto de partida é o código da janela de treino mais parecida.
+
+\begin{intuicao}[: ``treinar de novo''?]
+Aqui, ao contrário do Modelo~2, há uma pequena otimização na Etapa B, mas ela não muda o modelo: só procura o código que melhor explica \emph{aquela} janela, usando apenas os dias dela. Como as janelas são independentes dado o decodificador, isso é feito para todas ao mesmo tempo, em lote, com cerca de 300 passos de gradiente. A alternativa seria um \emph{encoder} (uma rede que lê a janela e devolve $q(\bx)$, como a GRU do Modelo~2), que evita essa otimização (Lalchand et al., 2022, Seção~3.3).
+\end{intuicao}
+
+\begin{dareferencia}[: dados de teste no Bayesian GPLVM]
+Titsias \& Lawrence (2010, Seção~4, Eqs.~19--20): para um ponto de teste $\by_\ast$, otimiza-se $q(\bx_\ast)$ com tudo o mais fixo, inicializando pela média dos vizinhos mais próximos no treino. A densidade do ponto é aproximada por $e^{F(\text{treino}+\by_\ast)-F(\text{treino})}$, isto é, pelo ELBO do novo ponto. Para pontos com componentes faltantes, as faltantes são previstas a partir de $q(\bx_\ast)$ (Eq.~21).
+\end{dareferencia}
+
+\subsection{Reconstrução}
+\label{sec:recon}
+
+Com $q(\bx_n)$ da janela, cada célula é prevista por amostragem: sorteia-se $\bx^{(j)}\sim q(\bx_n)$, depois $f_d^{(j)}\sim q(f_d(\bx^{(j)}))$, e $y_{nd}^{(j)}=f_d^{(j)}+\sigma\epsilon_\nu$. \code{media}, \code{q025} e \code{q975} saem das amostras. Num dia escondido, \code{logp} é $\log\frac1J\sum_j\St(y_{nd}\mid f_d^{(j)},\sigma^2,\nu)$.
+
+\begin{intuicao}[: os dois lados da lacuna]
+Um dia escondido no meio da semana é reconstruído com os dias antes \emph{e} depois dele na mesma janela. Isso o aproxima do Modelo~1 (que interpola) e o diferencia do Modelo~2 (que só olha para trás). Mas, se o dia escondido for o primeiro ou o último da janela, só um lado ajuda.
+\end{intuicao}
+
+\subsection{O escore: o ELBO da janela}
+\label{sec:escore}
+
+\begin{equation}
+  \boxed{\;\text{escore}_n=-\frac{\mathcal L_n}{\sum_d m_{nd}}\;}
+  \label{eq:escore}
+\end{equation}
+\begin{itemize}
+  \item $-\mathcal L_n$ é aproximadamente $-\log p(\by_n)$: quanto menos provável a semana, maior o escore (Titsias \& Lawrence, 2010, Eq.~20).
+  \item \textbf{Dividir pelo número de células visíveis} evita que janelas com muitos faltantes pareçam ``normais'' só por terem menos termos. É escolha do grupo; o README fala em $-$ELBO da janela.
+  \item O escore é repetido em cada dia visível da janela (\code{windows_to_days}). Nos dias sem valor visível, fica NaN, como nos outros modelos.
+\end{itemize}
+
+\begin{atencao}[: escore por janela]
+Um dia anômalo marca a semana inteira: os outros seis dias recebem o mesmo escore. Isso favorece o recall e prejudica a precisão por dia. Uma alternativa por dia é o escore ``deixa um de fora'': esconder o dia, reinferir o código e medir $-\log p(y_{nd})$. A branch \code{KaylanyMeneses} já tem essa versão (\code{loo_point_scores}). Ela custa 7 inferências por janela.
+\end{atencao}
+
+\subsection{Forecast pela opção b: dinâmica nos códigos}
+\label{sec:dinamica}
+
+O GPLVM não sabe a data de nenhuma janela. Para prever, usa-se a sequência completa de janelas de cada estação (\code{gplvm_sequence}):
+\begin{enumerate}
+  \item com o decodificador congelado, infere-se $q(\bx_k)$ para cada janela $k$ da sequência (\cref{sec:novas});
+  \item nas janelas do treino, ajusta-se uma dinâmica linear com o calendário:
+  \begin{equation}
+    \bx_{k+1}=A\,\bx_k+B\,\mathbf s_{k+1}+\mathbf c+\boldsymbol\eta_k,\qquad \boldsymbol\eta_k\sim\N(\mathbf 0,\boldsymbol\Sigma),
+    \label{eq:dinamica}
+  \end{equation}
+  em que $\mathbf s_{k}=(\sin,\cos)$ do dia do ano do início da janela $k$. $A$, $B$ e $\mathbf c$ saem de mínimos quadrados sobre as médias $\boldsymbol\mu_k$, e $\boldsymbol\Sigma$ da covariância dos resíduos;
+  \item numa origem $o$, a janela que contém $o$ é reinferida com as células \emph{depois} de $o$ mascaradas (\code{gplvm_forecast_inputs} já faz esse corte);
+  \item amostras do código dessa janela são propagadas por \cref{eq:dinamica} até a janela do alvo e decodificadas na posição do alvo.
+\end{enumerate}
+
+\begin{intuicao}[: $h=1$ pode cair na mesma semana]
+Se a origem cai, por exemplo, no 3º dia de uma janela, o alvo $h=1$ (4º dia) está na mesma janela. Nesse caso, não há dinâmica: o código é inferido com os dias 1 a 3 e decodificado na posição 4. Para $h=7$ e $h=30$, o código é propagado 1 e cerca de 4 janelas à frente.
+\end{intuicao}
+
+\begin{dareferencia}[: dinâmica latente]
+Damianou, Titsias \& Lawrence (2011) põem um GP no tempo sobre os próprios códigos, $x_q(t)\sim\mathcal{GP}(0,k_x(t,t'))$ (VGPDS, Eqs.~1--3), e treinam tudo junto. A opção b é uma versão em dois passos e linear dessa ideia: mais simples, mas ignora a incerteza de $q(\bx_k)$ ao ajustar $A$, $B$, $\mathbf c$. Isso deve ser declarado como limitação.
+\end{dareferencia}
+
+% =====================================================================
+\section{O que usamos de cada referência}
+\label{sec:refs}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{3.7cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{3.0cm}}
+\toprule
+\textbf{Referência} & \textbf{O que tiramos dela} & \textbf{Onde no modelo}\\
+\midrule
+Tipping \& Bishop (1999) & PCA probabilístico: código latente com priori $\N(0,I)$ e mapa linear & motivação; \cref{eq:prior}\\
+Lawrence (2005) & GPLVM: troca o mapa linear por GPs & \cref{sec:gerador}\\
+Titsias \& Lawrence (2010) & modelo e priori (Eqs.~1--5); RBF com ARD (Eq.~3); $q(\bx)$ Gaussiano por ponto (Eq.~7); ELBO com KL de $\bx$ (Eq.~8); inferência de pontos novos, inicialização por vizinhos e densidade por ELBO (Seç.~4, Eqs.~19--20); reconstrução de faltantes (Eq.~21) & \cref{eq:kernel,eq:elbo,eq:escore}; \cref{sec:novas}\\
+Lalchand, Ravuri \& Lawrence (2022) & $q(\bu)$ explícito, minibatches e amostragem de $\bx$ (Seç.~3.2.1, Eqs.~7, 10--11); verossimilhança não Gaussiana; máscara para faltantes (Seç.~3.6, Eq.~13); encoder como alternativa (Seç.~3.3) & \cref{eq:qf,eq:elbo}; Etapa A\\
+Damianou, Titsias \& Lawrence (2011) & dinâmica temporal nos códigos (VGPDS) & \cref{sec:dinamica}\\
+Hensman et al.\ (2013); Titsias (2009) & pontos de indução & \cref{eq:qf}\\
+Gardner et al.\ (2018) & GPyTorch (\code{ApproximateGP} com \code{batch_shape}) & código\\
+Gneiting \& Raftery (2007); Shafer \& Vovk (2008); Gibbs \& Candès (2021) & interval score; conformal; ACI & avaliação\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{O que é igual ao Bayesian GPLVM e o que é adaptação}
+
+\begin{center}
+\small
+\begin{tabular}{p{3.0cm} p{5.3cm} p{5.9cm}}
+\toprule
+& \textbf{Bayesian GPLVM (Titsias \& Lawrence, 2010)} & \textbf{Modelo 3 (este trabalho)}\\
+\midrule
+Dados & vetores de alta dimensão & janelas de 7 dias de vazão, todas as estações juntas\\
+Priori de $\bx$ & $\N(0,I)$ & \textbf{igual}\\
+Kernel & RBF com ARD & \textbf{igual}, mais média constante por posição\\
+Ruído & Gaussiano & Student-\textit{t} por célula\\
+Valor esperado sobre $q(\bx)$ & estatísticas $\Psi$ & Monte Carlo (Lalchand et al., 2022)\\
+$q(\bu)$ & ótimo, eliminado & explícito, com minibatches (Lalchand et al., 2022)\\
+Faltantes & tratados na predição & máscara no ELBO (Lalchand et al., 2022)\\
+Pontos novos & otimizar $q(\bx_\ast)$ & \textbf{igual} (Etapa B)\\
+Escore & --- & $-\mathcal L_n$ por célula visível\\
+Tempo & não há & dinâmica linear nos códigos (opção b)\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% =====================================================================
+\section{O fluxo, passo a passo}
+\label{sec:fluxo}
+
+\subsection{O que cada etapa pode ler}
+
+\begin{center}
+\small
+\begin{tabular}{p{2.6cm} p{4.6cm} p{3.8cm} p{3.4cm}}
+\toprule
+\textbf{Etapa} & \textbf{faz} & \textbf{lê} & \textbf{nunca lê}\\
+\midrule
+A (treino) & decodificador, $\sigma^2$, $q(\bx_n)$ & janelas do \code{treino} (\code{select_split}) & janelas de outros blocos\\
+Seleção & escolhe $Q$, $M$, $\nu$ & métricas da validação & calibração, teste\\
+B, bloco $b$ & só $q(\bx_n)$ de cada janela & células visíveis da própria janela & escondidas; outras janelas\\
+Dinâmica & $A$, $B$, $\mathbf c$, $\boldsymbol\Sigma$ & códigos das janelas do treino & janelas fora do treino\\
+B, forecast & reinferir a janela da origem; propagar & células visíveis até $o$ & qualquer dia após $o$\\
+Calibração & limiar, fatores conformais & saídas da \code{calibracao} & teste\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Os passos}
+
+\paragraph{Passo 0 --- ler a base e a tarefa de forecast.} \code{serie}, \code{stats} e\\ \code{alvos = forecast_targets(serie, ForecastConfig())}.
+
+\paragraph{Passo 1 --- montar as janelas.}
+\begin{itemize}
+  \item \code{gl = gplvm_inputs(serie, window=7)};
+  \item \code{seq = gplvm_sequence(serie, window=7)};
+  \item ou os arquivos salvos, com \code{gplvm_arrays} e \code{gplvm_sequence_arrays}.
+\end{itemize}
+
+\paragraph{Passo 2 --- Etapa A.} Com \code{select_split(gl, "treino")}: inicializar os códigos por PCA, os pontos de indução em códigos sorteados, e maximizar \cref{eq:elbo} com Adam, em minibatches de janelas. Ao final, congelar o decodificador.
+
+\paragraph{Passo 3 --- seleção na validação.} Para cada candidato $(Q,M,\nu)$: Etapa A, Etapa B na \code{validacao}, dinâmica e forecast nas origens da validação. Medir o NLPD nos escondidos e o interval score do forecast. Escolher pelo critério declarado antes de rodar.
+
+\paragraph{Passo 4 --- Etapa B por bloco.} Para cada bloco: inferir $q(\bx_n)$ das janelas e decodificar: \code{media}, \code{q025}, \code{q975}, \code{escore} nos dias visíveis, \code{logp} nos escondidos.
+
+\paragraph{Passo 5 --- opção b.} Inferir os códigos da sequência; ajustar a dinâmica no treino; em cada origem, reinferir a janela da origem já cortada, propagar e decodificar.
+
+\paragraph{Passo 6 --- calibração.} Só com as saídas da \code{calibracao}:
+\begin{itemize}
+  \item limiar de alerta: \code{threshold_from_calibration} e \code{add_alerts};
+  \item intervalos de reconstrução: \code{conformal_factor} e \code{apply_conformal};
+  \item intervalos de forecast, um fator por horizonte:\\ \code{forecast_conformal_factors} e \code{apply_forecast_conformal}.
+\end{itemize}
+
+\paragraph{Passo 7 --- teste, uma vez.} As mesmas métricas dos outros modelos, ao lado da persistência e da climatologia, separando \code{Approved} e \code{Provisional}. Salvar \code{resultados.parquet} e \code{forecast.parquet} em \code{data/exports/<NOME>/modelo3_gplvm/}.
+
+\begin{atencao}[: dias sem previsão]
+Janelas com mais de 50\% de faltantes e a sobra do fim de cada bloco ficam fora de \code{gplvm_inputs}. Esses dias não recebem \code{media} nem \code{escore}, e as métricas os ignoram (\code{dropna}). Reporte quantos dias escondidos e quantos rótulos ficaram sem previsão: se forem muitos, a comparação com os outros modelos fica desigual.
+\end{atencao}
+
+% =====================================================================
+\section{Implementação}
+\label{sec:codigo}
+
+O módulo abaixo (\code{model3_gplvm.py}) foi executado de ponta a ponta numa \code{serie} sintética (seis estações, com sazonalidade, dinâmica autorregressiva e dias de gelo), passando por \code{gplvm_inputs}, \code{select_split}, \code{gplvm_sequence}, \code{gplvm_forecast_inputs}, \code{forecast_targets} e todas as funções de \code{src/evaluation.py}.
+
+\subsection{Decodificador, códigos e ELBO}
+\begin{lstlisting}
+import math
+import numpy as np
+import pandas as pd
+import torch
+import gpytorch
+from torch.distributions import Gamma, Normal, StudentT, kl_divergence
+
+torch.set_default_dtype(torch.float64)
+
+
+class Decoder(gpytorch.models.ApproximateGP):
+    """f_d: R^Q -> R for d = 1..W (positions of the window); shared ARD RBF kernel, own q(u_d)."""
+
+    def __init__(self, Z, W):
+        q_u = gpytorch.variational.CholeskyVariationalDistribution(Z.size(0), batch_shape=torch.Size([W]))
+        strategy = gpytorch.variational.VariationalStrategy(
+            self, Z.expand(W, *Z.shape).clone(), q_u, learn_inducing_locations=True)
+        super().__init__(strategy)
+        self.mean_module = gpytorch.means.ConstantMean(batch_shape=torch.Size([W]))
+        self.covar_module = gpytorch.kernels.ScaleKernel(gpytorch.kernels.RBFKernel(ard_num_dims=Z.size(1)))
+
+    def forward(self, x):
+        return gpytorch.distributions.MultivariateNormal(self.mean_module(x), self.covar_module(x))
+
+
+class Latents(torch.nn.Module):
+    """q(x_n) = N(mu_n, diag(s_n^2)), one per window (local variational parameters)."""
+
+    def __init__(self, mu_init):
+        super().__init__()
+        self.mu = torch.nn.Parameter(mu_init.clone())
+        self.raw_s = torch.nn.Parameter(torch.full_like(mu_init, -2.0))
+
+    def q(self, idx):
+        return Normal(self.mu[idx], torch.nn.functional.softplus(self.raw_s[idx]) + 1e-6)
+
+
+def student_t_elbo_terms(y, m, v, log_sigma2, nu):
+    """Same function as Models 1 and 2 (elementwise)."""
+    s2 = log_sigma2.exp()
+    r = ((y - m) ** 2 + v) / s2
+    a = torch.full_like(y, (nu + 1) / 2)
+    b = (nu / 2 + r / 2).detach()
+    E_tau, E_logtau = a / b, torch.digamma(a) - b.log()
+    ell = -0.5 * torch.log(2 * math.pi * s2) + 0.5 * E_logtau - 0.5 * E_tau * r
+    prior = Gamma(torch.full_like(a, nu / 2), torch.full_like(a, nu / 2))
+    return ell, kl_divergence(Gamma(a, b), prior), E_tau
+
+
+def window_elbo(dec, log_sigma2, nu, q_x, Y, M):
+    """ELBO of each window (without the global KL of q(u)): one MC sample of x_n.
+    Y, M: (B, W). Returns (B,)."""
+    x = q_x.rsample()                                                   # (B, Q)
+    f = dec(x)                                                          # q(f_d(x_n)): batch (W, B)
+    ell, kl_tau, _ = student_t_elbo_terms(Y.T, f.mean, f.variance, log_sigma2, nu)
+    data = ((ell - kl_tau) * M.T).sum(0)                                # only visible cells
+    kl_x = kl_divergence(q_x, Normal(torch.zeros_like(q_x.loc), torch.ones_like(q_x.scale))).sum(-1)
+    return data - kl_x
+\end{lstlisting}
+\noindent \code{batch_shape=[W]} cria os 7 GPs de uma vez. Chamar \code{dec(x)} com $B$ códigos devolve médias e variâncias de forma $(W,B)$: a posição $d$ da janela $n$ é a entrada $[d,n]$. \code{window_elbo} é $\mathcal L_n$ de \cref{eq:elbo}.
+
+\subsection{Etapa A}
+\begin{lstlisting}[firstnumber=last]
+def pca_init(Y, M, Q):
+    """Initial latent means: PCA of the windows (missing cells filled with the column mean)."""
+    col = (Y * M).sum(0) / M.sum(0).clamp_min(1)
+    filled = torch.where(M > 0, Y, col.expand_as(Y))
+    centered = filled - filled.mean(0)
+    _, _, vh = torch.linalg.svd(centered, full_matrices=False)
+    x = centered @ vh[:Q].T
+    return x / x.std(0).clamp_min(1e-6)
+
+
+def fit_stage_a(Y, M, Q=3, n_inducing=64, nu=4.0, iters=2000, batch=512, lr=0.02, seed=0):
+    torch.manual_seed(seed)
+    Y, M = torch.as_tensor(Y), torch.as_tensor(M)
+    N, W = Y.shape
+    X0 = pca_init(Y, M, Q)
+    dec = Decoder(X0[torch.randperm(N)[:n_inducing]], W)
+    lat = Latents(X0)
+    log_sigma2 = torch.nn.Parameter(torch.tensor(math.log(0.1)))
+    opt = torch.optim.Adam([*dec.parameters(), *lat.parameters(), log_sigma2], lr=lr)
+    n_cells = M.sum()
+    history = []
+    for it in range(iters):
+        idx = torch.randperm(N)[:batch]
+        local = window_elbo(dec, log_sigma2, nu, lat.q(idx), Y[idx], M[idx]).sum()
+        elbo = (N / len(idx)) * local - dec.variational_strategy.kl_divergence().sum()
+        loss = -elbo / n_cells
+        opt.zero_grad(); loss.backward(); opt.step()
+        history.append(loss.item())
+    for p in [*dec.parameters(), log_sigma2]:
+        p.requires_grad_(False)                                         # theta and q(u) are now frozen
+    return {"dec": dec, "log_sigma2": log_sigma2, "nu": nu, "mu_train": lat.mu.detach(),
+            "Y_train": Y, "M_train": M, "history": history}
+\end{lstlisting}
+\noindent O PCA dá um ponto de partida razoável para os códigos (o GPLVM com kernel linear \emph{é} o PCA). Sem isso, a otimização costuma ficar presa em soluções ruins.
+
+\subsection{Etapa B: códigos de janelas novas, reconstrução e escore}
+\begin{lstlisting}[firstnumber=last]
+def nearest_init(model, Y, M, chunk=2048):
+    """Start mu of each new window at the code of the closest training window (visible cells only)."""
+    Yt, Mt, mu = model["Y_train"], model["M_train"], model["mu_train"]
+    out = []
+    for s in range(0, len(Y), chunk):
+        y, m = Y[s:s + chunk, None], M[s:s + chunk, None]
+        both = m * Mt[None]
+        d = (((y - Yt[None]) ** 2) * both).sum(-1) / both.sum(-1).clamp_min(1)
+        out.append(mu[d.argmin(1)])
+    return torch.cat(out)
+
+
+def infer_windows(model, Y, M, iters=300, lr=0.05, chunk=20000):
+    """Decoder, sigma2 and q(u) frozen; optimize q(x_n) of each window with its own visible cells.
+    Windows are independent given the frozen decoder, so they can be processed in chunks."""
+    Y, M = torch.as_tensor(Y), torch.as_tensor(M)
+    lat = Latents(nearest_init(model, Y, M))
+    for s in range(0, len(Y), chunk):
+        idx = torch.arange(s, min(s + chunk, len(Y)))
+        opt = torch.optim.Adam(lat.parameters(), lr=lr)
+        for it in range(iters):
+            elbo = window_elbo(model["dec"], model["log_sigma2"], model["nu"], lat.q(idx), Y[idx], M[idx])
+            loss = -elbo.sum() / M[idx].sum().clamp_min(1)
+            opt.zero_grad(); loss.backward(); opt.step()
+    return lat
+
+
+@torch.no_grad()
+def decode(model, lat, Y, M, J=200):
+    """Predictive samples of every cell (J, N, W) and score -ELBO / visible cells of each window."""
+    Y, M = torch.as_tensor(Y), torch.as_tensor(M)
+    idx = torch.arange(len(Y))
+    q_x = lat.q(idx)
+    sigma, nu = model["log_sigma2"].exp().sqrt(), model["nu"]
+    f_s, elbos = [], []
+    for j in range(J):
+        x = q_x.sample()
+        f = model["dec"](x)
+        f_s.append((f.mean + f.variance.sqrt() * torch.randn_like(f.mean)).T)        # (N, W)
+        if j < 20:                                                                  # ELBO: 20 MC samples
+            ell, kl_tau, _ = student_t_elbo_terms(Y.T, f.mean, f.variance, model["log_sigma2"], nu)
+            kl_x = kl_divergence(q_x, Normal(torch.zeros_like(q_x.loc), torch.ones_like(q_x.scale))).sum(-1)
+            elbos.append(((ell - kl_tau) * M.T).sum(0) - kl_x)
+    f_s = torch.stack(f_s)
+    y_s = f_s + sigma * StudentT(nu).sample(f_s.shape)
+    escore = -torch.stack(elbos).mean(0) / M.sum(1).clamp_min(1)
+    return f_s, y_s, escore
+
+
+def run_block(model, gl_block, J=200, chunk=5000):
+    """Reconstruction and score for the windows of one block (from select_split)."""
+    sigma, W = model["log_sigma2"].exp().sqrt(), gl_block["Y"].shape[1]
+    parts = []
+    for s in range(0, len(gl_block["Y"]), chunk):
+        b = {k: v[s:s + chunk] for k, v in gl_block.items() if k != "meta"}
+        lat = infer_windows(model, b["Y"], b["mask"])
+        f_s, y_s, escore = decode(model, lat, b["Y"], b["mask"], J)
+        y_true = torch.as_tensor(np.nan_to_num(b["Y_true"]))
+        lp = StudentT(model["nu"], loc=f_s, scale=sigma).log_prob(y_true).logsumexp(0) - math.log(J)
+        vis, hid = b["mask"].ravel() == 1, b["hidden"].ravel() == 1
+        parts.append(pd.DataFrame({
+            "sensor_id": np.repeat(gl_block["meta"]["sensor_id"].to_numpy()[s:s + chunk], W),
+            "t": b["t_idx"].ravel(),
+            "media": y_s.mean(0).ravel().numpy(),
+            "q025": y_s.quantile(0.025, 0).ravel().numpy(), "q975": y_s.quantile(0.975, 0).ravel().numpy(),
+            "escore": np.where(vis, np.repeat(escore.numpy(), W), np.nan),   # window score on visible days
+            "logp": np.where(hid, lp.ravel().numpy(), np.nan),                 # evaluation only
+        }))
+    return pd.concat(parts, ignore_index=True)
+\end{lstlisting}
+
+\begin{nocodigo}[: o escondido nunca entra]
+Em \code{gplvm_inputs}, a célula escondida já chega com \code{mask = 0} e \code{Y = 0}. Logo, \code{infer_windows} não a usa. \code{Y_true} só aparece no cálculo de \code{logp}, depois da inferência.
+\end{nocodigo}
+
+\subsection{Opção b: dinâmica e forecast}
+\begin{lstlisting}[firstnumber=last]
+def fit_dynamics(mu_seq, split, sazonal, keep=None):
+    """x_{k+1} = A x_k + B s_{k+1} + c + eta, eta ~ N(0, Sigma), by least squares on training pairs.
+    mu_seq: (S, K, Q) latent means of the window sequence; split: (K,); sazonal: (K, 2)."""
+    tr = (split[:-1] == "treino") & (split[1:] == "treino")
+    ok = tr[None, :] if keep is None else tr[None, :] & keep[:, :-1] & keep[:, 1:]
+    S, K, Q = mu_seq.shape
+    X_now = mu_seq[:, :-1][ok]                                                      # (P, Q)
+    X_next = mu_seq[:, 1:][ok]
+    s_next = np.broadcast_to(sazonal[1:], (S, K - 1, 2))[ok]
+    D = np.column_stack([X_now, s_next, np.ones(len(X_now))])                       # [x_k, s_{k+1}, 1]
+    coef, *_ = np.linalg.lstsq(D, X_next, rcond=None)                               # (Q+3, Q)
+    resid = X_next - D @ coef
+    return {"coef": coef, "Sigma": np.cov(resid.T) + 1e-6 * np.eye(Q), "Q": Q}
+
+
+def simulate_codes(dyn, x0, sazonal_next):
+    """x0: (J, Q) samples of the last code; sazonal_next: (n, 2). Returns (J, n, Q) samples."""
+    if len(sazonal_next) == 0:
+        return np.empty((len(x0), 0, x0.shape[-1]))
+    L = np.linalg.cholesky(dyn["Sigma"])
+    x, out = x0, []
+    for s in sazonal_next:
+        D = np.column_stack([x, np.broadcast_to(s, (len(x), 2)), np.ones(len(x))])
+        x = D @ dyn["coef"] + np.random.standard_normal(x.shape) @ L.T
+        out.append(x)
+    return np.stack(out, 1)
+
+
+@torch.no_grad()
+def decode_cells(model, x, pos):
+    """Predictive y samples at window position ``pos`` (array, one per sample row) for codes x (J, n, Q)."""
+    J, n, Q = x.shape
+    f = model["dec"](torch.as_tensor(x.reshape(-1, Q)))                             # batch (W, J*n)
+    m = f.mean.T.reshape(J, n, -1)
+    v = f.variance.T.reshape(J, n, -1)
+    p = torch.as_tensor(np.array(pos))
+    m, v = m[:, torch.arange(n), p], v[:, torch.arange(n), p]                       # (J, n)
+    fs = m + v.sqrt() * torch.randn_like(m)
+    return fs + model["log_sigma2"].exp().sqrt() * StudentT(model["nu"]).sample(fs.shape)
+
+
+def run_forecast(model, dyn, seq, alvos, forecast_inputs, J=200):
+    """Option b. For each origin: re-infer the window that contains the origin with the cells after
+    the origin masked, propagate its code with the dynamics and decode the target positions."""
+    sid_pos = {s: i for i, s in enumerate(seq["sensors"])}
+    out = []
+    for origem, g in alvos.groupby("origem"):
+        fi = forecast_inputs(seq, origem, sorted(g["h"].unique()))
+        k_o = fi["Y"].shape[1] - 1                                                  # window of the origin
+        lat = infer_windows(model, fi["Y"][:, k_o], fi["mask"][:, k_o])            # cut at the origin
+        x0 = lat.q(torch.arange(len(seq["sensors"]))).sample((J,)).numpy()          # (J, S, Q)
+        tab = g.merge(fi["alvos"][["h", "janela", "posicao"]], on="h")
+        ahead = (tab["janela"] - k_o).to_numpy()                                    # windows after k_o
+        seas = seq["sazonal"][k_o + 1: k_o + 1 + max(ahead.max(), 0)]
+        path = simulate_codes(dyn, x0.reshape(-1, x0.shape[-1]), seas)              # (J*S, n, Q)
+        path = path.reshape(J, len(seq["sensors"]), len(seas), -1)
+        s_idx = tab["sensor_id"].map(sid_pos).to_numpy()
+        x = np.stack([x0[:, s] if a == 0 else path[:, s, a - 1] for s, a in zip(s_idx, ahead)], 1)
+        ys = decode_cells(model, x, tab["posicao"].to_numpy())
+        out.append(pd.DataFrame({"sensor_id": tab["sensor_id"].values, "origem": origem, "h": tab["h"].values,
+                                 "media": ys.mean(0).numpy(), "q025": ys.quantile(0.025, 0).numpy(),
+                                 "q975": ys.quantile(0.975, 0).numpy()}))
+    return pd.concat(out, ignore_index=True)
+\end{lstlisting}
+
+\subsection{Rodando sobre a \texttt{serie} (notebook \texttt{09\_modelo3\_gplvm})}
+
+\paragraph{Rodada completa para um candidato.} A seleção repete este bloco para cada $(Q,M,\nu)$ e mede só a \code{validacao}.
+\begin{lstlisting}
+from src.model_inputs import gplvm_inputs, select_split, gplvm_sequence
+from src.forecast import ForecastConfig, forecast_targets, gplvm_forecast_inputs
+from src.evaluation import (reconstruction_metrics, forecast_metrics, threshold_from_calibration, add_alerts,
+                            conformal_factor, apply_conformal, forecast_conformal_factors,
+                            apply_forecast_conformal, detection_metrics, detection_by_group)
+
+alvos = forecast_targets(serie, ForecastConfig())
+gl = gplvm_inputs(serie, window=7)
+seq = gplvm_sequence(serie, window=7)
+
+# 2. Etapa A
+tr = select_split(gl, "treino")
+model = fit_stage_a(tr["Y"], tr["mask"], Q=3, n_inducing=64, nu=4.0, iters=3000)
+
+# 4. Etapa B per block
+out = pd.concat([run_block(model, select_split(gl, b)) for b in ("treino", "validacao", "calibracao", "teste")],
+                ignore_index=True)
+
+# 5. option b: codes of the whole sequence, dynamics on treino, forecast
+S, K, W = seq["Y"].shape
+lat = infer_windows(model, seq["Y"].reshape(S * K, W), seq["mask"].reshape(S * K, W))
+mu_seq = lat.mu.detach().numpy().reshape(S, K, -1)
+keep = seq["mask"].mean(-1) >= 0.5                       # windows with enough data to fit the dynamics
+dyn = fit_dynamics(mu_seq, seq["split"], seq["sazonal"], keep)
+prev = run_forecast(model, dyn, seq, alvos, gplvm_forecast_inputs)
+
+# 3. selection: only validacao
+rec = reconstruction_metrics(serie, out, split="validacao")
+fc = forecast_metrics(alvos, prev, split="validacao")
+\end{lstlisting}
+
+\paragraph{Calibração e teste, com o candidato escolhido.} Continuação do bloco anterior:
+\begin{lstlisting}[firstnumber=last]
+limiar = threshold_from_calibration(serie, out, quantile=0.99)                 # 6. calibration
+out = apply_conformal(add_alerts(out, limiar), conformal_factor(serie, out))
+prev = apply_forecast_conformal(prev, forecast_conformal_factors(alvos, prev))
+
+print(reconstruction_metrics(serie, out, split="teste"))                       # 7. test, once
+print(detection_metrics(serie, out, limiar, split="teste"))
+print(detection_by_group(serie, out, limiar, split="teste"))
+print(forecast_metrics(alvos, prev, split="teste"))
+
+pasta = EXPORT_ROOT / NOME / "modelo3_gplvm"
+out.to_parquet(pasta / "resultados.parquet"); prev.to_parquet(pasta / "forecast.parquet")
+\end{lstlisting}
+
+\begin{nocodigo}[: a dinâmica não vaza]
+\code{infer_windows} sobre a sequência inteira usa, para cada janela, só as células dela. A dinâmica é ajustada só com pares de janelas do treino. No forecast, a janela da origem é reinferida com as células depois da origem mascaradas. As janelas inteiramente depois da origem nunca são usadas.
+\end{nocodigo}
+
+\subsection{Custo e resultado do teste sintético}
+
+Com seis estações sintéticas (CPU): Etapa A com 800 iterações, cerca de 15~s; Etapa B nos quatro blocos, cerca de 35~s; códigos da sequência e dinâmica, cerca de 25~s; forecast nas 80 origens, cerca de 2,5 minutos (uma reinferência por origem, em lote para todas as estações). Com 200 estações, a Etapa A tem cerca de 100 mil janelas de treino, o que pede mais iterações (milhares) com minibatch; a Etapa B escala linearmente com o número de janelas.
+
+Nos dados sintéticos, a reconstrução teve cobertura de 95\% próxima do nominal, a detecção teve AUC alta, e o forecast superou a persistência em $h=1,7,30$. Isso só mostra que o código está correto, não que o modelo é bom em dados reais.
+
+% =====================================================================
+\section{Decisões em aberto e cuidados}
+\label{sec:decisoes}
+
+\begin{enumerate}
+  \item \textbf{Dimensão latente $Q$.} Com ARD, um $Q$ generoso (5) é seguro: dimensões inúteis são desligadas. Confira os $\ell_q$ aprendidos e reporte quantas dimensões ficaram ativas.
+  \item \textbf{Tamanho da janela.} 7 dias captam a forma de eventos curtos; 14 ou 30 dias captam recessões longas, mas aumentam os descartes por faltantes e pioram a localização do escore. Mudar a janela muda as entradas dos outros passos; se for testado, fazer na validação.
+  \item \textbf{Normalização do escore.} $-\mathcal L_n$ dividido pelas células visíveis é escolha do grupo. Declare-a, ou compare com o $-\mathcal L_n$ bruto do README e com o escore por dia (\code{loo_point_scores}).
+  \item \textbf{Dinâmica linear.} Ignora a incerteza dos códigos no ajuste e supõe relação linear entre semanas consecutivas. Alternativas: um GP na transição dos códigos (como no Modelo~2) ou o VGPDS completo (Damianou et al., 2011). Se o forecast de $h=30$ ficar pior que a climatologia, é o primeiro ponto a revisar.
+  \item \textbf{Todas as estações num só decodificador.} Supõe formas semanais parecidas na escala padronizada. Se a validação indicar o contrário, há duas opções: códigos com uma parte por estação, ou modelos por região.
+  \item \textbf{Critério de seleção.} Declarar antes de rodar, igual para os três modelos.
+  \item \textbf{Conformal em série temporal.} Mesma ressalva dos outros modelos; ACI (Gibbs \& Candès, 2021) como alternativa.
+\end{enumerate}
+
+% =====================================================================
+\begin{thebibliography}{99}\small
+
+\bibitem{damianou2011}
+DAMIANOU, A.; TITSIAS, M. K.; LAWRENCE, N. D. Variational Gaussian process dynamical systems.
+In: \textit{Advances in Neural Information Processing Systems 24 (NeurIPS)}, 2011.
+
+\bibitem{gardner2018}
+GARDNER, J. R.; PLEISS, G.; BINDEL, D.; WEINBERGER, K. Q.; WILSON, A. G.
+GPyTorch: blackbox matrix-matrix Gaussian process inference with GPU acceleration.
+In: \textit{Advances in Neural Information Processing Systems 31 (NeurIPS)}, 2018.
+
+\bibitem{gibbs2021}
+GIBBS, I.; CANDÈS, E. Adaptive conformal inference under distribution shift.
+In: \textit{Advances in Neural Information Processing Systems 34 (NeurIPS)}, 2021.
+
+\bibitem{gneiting2007}
+GNEITING, T.; RAFTERY, A. E. Strictly proper scoring rules, prediction, and estimation.
+\textit{Journal of the American Statistical Association}, v.~102, n.~477, p.~359--378, 2007.
+
+\bibitem{hensman2013}
+HENSMAN, J.; FUSI, N.; LAWRENCE, N. D. Gaussian processes for big data.
+In: \textit{Proceedings of the 29th Conference on Uncertainty in Artificial Intelligence (UAI)}, 2013.
+
+\bibitem{lalchand2022}
+LALCHAND, V.; RAVURI, A.; LAWRENCE, N. D. Generalised Gaussian process latent variable models (GPLVM) with stochastic variational inference.
+In: \textit{Proceedings of the 25th International Conference on Artificial Intelligence and Statistics (AISTATS)}, 2022.
+
+\bibitem{lawrence2005}
+LAWRENCE, N. D. Probabilistic non-linear principal component analysis with Gaussian process latent variable models.
+\textit{Journal of Machine Learning Research}, v.~6, p.~1783--1816, 2005.
+
+\bibitem{shafer2008}
+SHAFER, G.; VOVK, V. A tutorial on conformal prediction.
+\textit{Journal of Machine Learning Research}, v.~9, p.~371--421, 2008.
+
+\bibitem{tipping1999}
+TIPPING, M. E.; BISHOP, C. M. Probabilistic principal component analysis.
+\textit{Journal of the Royal Statistical Society: Series B}, v.~61, n.~3, p.~611--622, 1999.
+
+\bibitem{titsias2009}
+TITSIAS, M. Variational learning of inducing variables in sparse Gaussian processes.
+In: \textit{Proceedings of the 12th International Conference on Artificial Intelligence and Statistics (AISTATS)}, 2009.
+
+\bibitem{titsias2010}
+TITSIAS, M. K.; LAWRENCE, N. D. Bayesian Gaussian process latent variable model.
+In: \textit{Proceedings of the 13th International Conference on Artificial Intelligence and Statistics (AISTATS)}, 2010.
+
+\end{thebibliography}
+
+\end{document}

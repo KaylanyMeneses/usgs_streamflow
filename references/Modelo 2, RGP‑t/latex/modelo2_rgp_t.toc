@@ -1,0 +1,41 @@
+\babel@toc {brazil}{}\relax 
+\contentsline {section}{\numberline {1}O modelo em uma página}{3}{section.1}%
+\contentsline {section}{\numberline {2}Os dados que o modelo recebe}{3}{section.2}%
+\contentsline {subsection}{\numberline {2.1}De tabela a sequência}{3}{subsection.2.1}%
+\contentsline {subsection}{\numberline {2.2}Um exemplo de leitura}{4}{subsection.2.2}%
+\contentsline {section}{\numberline {3}Conceitos}{5}{section.3}%
+\contentsline {subsection}{\numberline {3.1}Por que um estado latente (e não a própria vazão)}{5}{subsection.3.1}%
+\contentsline {subsection}{\numberline {3.2}O modelo gerador}{5}{subsection.3.2}%
+\contentsline {subsection}{\numberline {3.3}Os kernels e as funções média}{5}{subsection.3.3}%
+\contentsline {paragraph}{Transição $f$.}{6}{section*.2}%
+\contentsline {paragraph}{Emissão $g$.}{6}{section*.3}%
+\contentsline {subsection}{\numberline {3.4}Pontos de indução nas duas camadas}{6}{subsection.3.4}%
+\contentsline {subsection}{\numberline {3.5}$q(x)$ produzido por uma GRU (inferência amortizada)}{7}{subsection.3.5}%
+\contentsline {subsection}{\numberline {3.6}O ELBO}{7}{subsection.3.6}%
+\contentsline {paragraph}{Como as esperanças são calculadas.}{8}{section*.4}%
+\contentsline {subsection}{\numberline {3.7}Previsão de um passo, imputação e escore}{8}{subsection.3.7}%
+\contentsline {subsection}{\numberline {3.8}Forecast: simulação livre}{9}{subsection.3.8}%
+\contentsline {section}{\numberline {4}O que usamos de cada referência}{9}{section.4}%
+\contentsline {subsection}{\numberline {4.1}O que é igual ao RGP-\textit {t} e o que é adaptação}{10}{subsection.4.1}%
+\contentsline {section}{\numberline {5}O fluxo, passo a passo}{10}{section.5}%
+\contentsline {subsection}{\numberline {5.1}O que cada etapa pode ler}{10}{subsection.5.1}%
+\contentsline {subsection}{\numberline {5.2}Os passos}{10}{subsection.5.2}%
+\contentsline {paragraph}{Passo 0 --- ler a base e a tarefa de forecast.}{10}{section*.5}%
+\contentsline {paragraph}{Passo 1 --- montar a sequência.}{10}{section*.6}%
+\contentsline {paragraph}{Passo 2 --- Etapa A.}{10}{section*.7}%
+\contentsline {paragraph}{Passo 3 --- seleção na validação.}{11}{section*.8}%
+\contentsline {paragraph}{Passo 4 --- Etapa B por bloco.}{11}{section*.9}%
+\contentsline {paragraph}{Passo 5 --- Etapa B por origem.}{11}{section*.10}%
+\contentsline {paragraph}{Passo 6 --- calibração.}{11}{section*.11}%
+\contentsline {paragraph}{Passo 7 --- teste, uma vez.}{11}{section*.12}%
+\contentsline {section}{\numberline {6}Implementação}{11}{section.6}%
+\contentsline {subsection}{\numberline {6.1}Os dois GPs}{11}{subsection.6.1}%
+\contentsline {subsection}{\numberline {6.2}O modelo completo e a GRU}{12}{subsection.6.2}%
+\contentsline {subsection}{\numberline {6.3}O ELBO}{12}{subsection.6.3}%
+\contentsline {subsection}{\numberline {6.4}Etapa A}{13}{subsection.6.4}%
+\contentsline {subsection}{\numberline {6.5}Etapa B: um passo, simulação livre e saídas}{13}{subsection.6.5}%
+\contentsline {subsection}{\numberline {6.6}Rodando sobre a \texttt {serie} (notebook \texttt {08\_modelo2\_rgp})}{15}{subsection.6.6}%
+\contentsline {paragraph}{Seleção na validação.}{15}{section*.13}%
+\contentsline {paragraph}{Rodada final, calibração e teste.}{16}{section*.14}%
+\contentsline {subsection}{\numberline {6.7}Custo e resultado do teste sintético}{16}{subsection.6.7}%
+\contentsline {section}{\numberline {7}Decisões em aberto e cuidados}{16}{section.7}%
