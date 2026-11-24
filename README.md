@@ -4,7 +4,7 @@ Este repositório reúne um fluxo local de coleta, validação e análise de sé
 
 ## Status atual
 
-O projeto está em fase de preparação e análise exploratória de dados. Ele já inclui:
+O projeto está em fase de preparação, análise e modelagem de dados. Ele já inclui:
 
 - catálogo e seleção de estações pelo USGS;
 - pipeline de download (`src/download.py`) que salva um Parquet por série e retoma de onde parou se a execução cair;
@@ -14,10 +14,11 @@ O projeto está em fase de preparação e análise exploratória de dados. Ele j
 - visualização de séries temporais;
 - tabela de modelagem compartilhada (`src/model_data.py`) para o trabalho de modelos probabilísticos: rótulos de anomalia a partir dos códigos de qualidade da USGS, splits cronológicos, pontos escondidos para avaliação e normalização sem vazamento;
 - tarefa de forecast comum (`src/forecast.py`): origens e horizontes ajustáveis, entradas cortadas na origem, linhas de base e métricas por horizonte.
+- implementação do Modelo 2, RGP‑t (`src/model2_rgp.py` e `notebooks/08_modelo2_rgp.ipynb`), integrada às entradas, ao forecast e à avaliação comuns.
 
 Os dados atuais cobrem **2010-01-01 a 2025-12-31** em três estados (California, Montana e Minnesota). A ordem dos notebooks está em [Ordem dos notebooks](#ordem-dos-notebooks), e o passo a passo para baixar os dados e montar a base está em [Do download à base dos modelos](#do-download-à-base-dos-modelos).
 
-Os modelos (GP Student‑t, RGP‑t e Bayesian GPLVM) ainda não estão implementados; eles consomem a tabela descrita em [Tabela de modelagem](#tabela-de-modelagem). O objetivo e o que cada modelo precisa entregar estão em [Objetivo e escopo dos modelos](#objetivo-e-escopo-dos-modelos).
+O Modelo 2 (RGP‑t) está implementado em `src/model2_rgp.py` e pode ser executado pelo notebook `08_modelo2_rgp.ipynb`. GP Student‑t e Bayesian GPLVM ainda não têm seus notebooks de ajuste; os três consomem a tabela comum descrita em [Tabela de modelagem](#tabela-de-modelagem).
 
 ## Objetivo e escopo dos modelos
 
@@ -46,7 +47,7 @@ O roteiro de cada modelo, passo a passo, está em [Pipeline de cada modelo](#pip
 
 ## Pipeline de cada modelo
 
-Antes de começar, os dados precisam existir: `01_download` → `02_serie_modelos` → o notebook de entradas do seu modelo (`04`, `05` ou `06`). Veja [Ordem dos notebooks](#ordem-dos-notebooks). Cada colaborador implementa o seu modelo num notebook próprio (`07_modelo1_gp`, `08_modelo2_rgp` ou `09_modelo3_gplvm`), seguindo os passos abaixo.
+Antes de começar, os dados precisam existir: `01_download` → `02_serie_modelos` → o notebook de entradas do seu modelo (`04`, `05` ou `06`). Veja [Ordem dos notebooks](#ordem-dos-notebooks). O notebook `08_modelo2_rgp` implementa os passos do RGP‑t abaixo; os notebooks `07_modelo1_gp` e `09_modelo3_gplvm` ainda serão criados.
 
 **Passo 0, igual para todos: ler a base e a tarefa de forecast.**
 
@@ -139,6 +140,7 @@ usgs_streamflow/
 │   ├── 04_entradas_modelo1_gp.ipynb       (gera e salva a entrada do Modelo 1)
 │   ├── 05_entradas_modelo2_rgp.ipynb      (gera e salva a entrada do Modelo 2)
 │   ├── 06_entradas_modelo3_gplvm.ipynb    (gera e salva a entrada do Modelo 3)
+│   ├── 08_modelo2_rgp.ipynb               (ajusta, prevê, calibra e avalia o RGP-t)
 │   ├── análise_seleção.ipynb              (exploração, fora da sequência)
 │   └── usgs_streamflow.ipynb              (exploração da API, fora da sequência)
 ├── references/
@@ -163,6 +165,7 @@ usgs_streamflow/
 │   ├── model_data.py
 │   ├── model_exports.py
 │   ├── model_inputs.py
+│   ├── model2_rgp.py                      (modelo e inferência RGP-t)
 │   ├── plots.py
 │   └── processing.py
 └── .venv/  (ambiente local, não versionado)
@@ -216,6 +219,7 @@ Os exemplos desses documentos são ilustrativos (por exemplo, séries horárias 
 - `src/model_data.py`: monta a tabela de modelagem (rótulos, splits, seleção de estações, pontos escondidos e normalização);
 - `src/model_inputs.py`: converte a tabela na entrada de cada modelo (`gp_inputs`, `rgp_inputs`, `gplvm_inputs`), sem NaN. Também monta a sazonalidade (`seasonal_features`, `add_seasonal_channels` para o RGP‑t) e a sequência completa de janelas do GPLVM para o forecast (`gplvm_sequence`, opção b);
 - `src/model_exports.py`: salva e lê a entrada de cada modelo em Parquet, em `data/exports/<NOME>/<modelo>/` (`gp_table`, `rgp_table`, `gplvm_table`, `save_inputs`, `load_inputs`), e a converte de volta nos arrays (`gp_arrays`, `rgp_arrays`, `gplvm_arrays`, que devolvem o mesmo que as funções de `src/model_inputs.py`). `gp_global_arrays` monta a entrada do GP com várias estações juntas (`X = [t, índice da estação]`), para um GP global; `gplvm_sequence_table`/`gplvm_sequence_arrays` salvam e leem a sequência de janelas do GPLVM;
+- `src/model2_rgp.py`: implementa os GPs esparsos, o encoder GRU causal, o ELBO Student‑t, o ajuste no treino, a reconstrução/pontuação por bloco e o forecast livre a partir de entradas cortadas na origem;
 - `src/forecast.py`: tarefa de forecast comum: `ForecastConfig` (horizontes e espaçamento das origens, ajustáveis), `forecast_origins`, `forecast_targets`, entradas cortadas na origem (`gp_forecast_inputs`, `gp_global_forecast_inputs`, `rgp_forecast_inputs`, `gplvm_forecast_inputs`) e linhas de base (`persistence_forecast`, `climatology_forecast`);
 - `src/evaluation.py`: confere o formato da saída dos modelos e calcula as métricas de reconstrução, conformal e detecção de anomalias (`add_alerts` gera a coluna `alerta`), e as de forecast por horizonte (`forecast_metrics`, `forecast_conformal_factors`, `apply_forecast_conformal`);
 - `src/plots.py`: gera gráficos de série temporal por estação;
@@ -226,7 +230,7 @@ Os exemplos desses documentos são ilustrativos (por exemplo, séries horárias 
 ```text
 01_download  →  02_serie_modelos  →  03_guia_bases_modelos
                                   →  04_entradas_modelo1_gp     →  07_modelo1_gp     (futuro)
-                                  →  05_entradas_modelo2_rgp    →  08_modelo2_rgp    (futuro)
+                                  →  05_entradas_modelo2_rgp    →  08_modelo2_rgp
                                   →  06_entradas_modelo3_gplvm  →  09_modelo3_gplvm  (futuro)
 ```
 
@@ -236,9 +240,11 @@ Os exemplos desses documentos são ilustrativos (por exemplo, séries horárias 
 | 2     | `02_serie_modelos.ipynb`                                                                           | arquivos do `01`                      | `serie`, `stats` e `config` em `data/exports/`                                      | uma vez por configuração da base; ao mudar `SelectionConfig` ou `SplitConfig`, troque `NOME` |
 | 3     | `03_guia_bases_modelos.ipynb`                                                                      | `serie` salva pelo `02`               | nada (guia)                                                                         | para consultar como montar entradas, saídas, métricas e a tarefa de forecast (seção 7)       |
 | 4–6   | `04_entradas_modelo1_gp.ipynb`, `05_entradas_modelo2_rgp.ipynb`, `06_entradas_modelo3_gplvm.ipynb` | `serie` salva pelo `02`               | entrada de cada modelo em `data/exports/<NOME>/<modelo>/` (Parquet + `config.json`) | uma vez por base, depois do `02`; independentes entre si                                     |
-| 7–9   | notebooks dos modelos (futuros)                                                                    | entrada salva pelo `04`, `05` ou `06` | reconstrução, escores e alertas, forecast por horizonte e métricas                  | ao ajustar cada modelo                                                                       |
+| 7     | `07_modelo1_gp.ipynb` (futuro)                                                                      | entrada salva pelo `04`               | reconstrução, escores e alertas, forecast por horizonte e métricas                  | quando o Modelo 1 for implementado                                                           |
+| 8     | `08_modelo2_rgp.ipynb`                                                                              | entrada salva pelo `05`               | resultados e forecast em `modelo2_rgp/`                                            | após a preparação da entrada; busca na validação antes da rodada final                       |
+| 9     | `09_modelo3_gplvm.ipynb` (futuro)                                                                   | entrada salva pelo `06`               | reconstrução, escores e alertas, forecast por horizonte e métricas                  | quando o Modelo 3 for implementado                                                           |
 
-Os notebooks `04`–`06` **só preparam os dados**: não ajustam nenhum modelo. O ajuste, a previsão e as métricas ficam nos notebooks dos modelos (`07`–`09`), que só leem a entrada salva.
+Os notebooks `04`–`06` **só preparam os dados**: não ajustam nenhum modelo. O RGP‑t ajusta, prevê e avalia no `08_modelo2_rgp.ipynb`; os modelos 1 e 3 terão seus próprios notebooks (`07` e `09`).
 
 **Por que a `serie` tem um notebook só para ela:** os três modelos precisam ser avaliados nas mesmas estações, nos mesmos dias escondidos e com a mesma normalização. Os dias escondidos mudam se a `serie` for montada de novo com outra seleção de estações (veja [Uma `serie` para todos os modelos](#uma-serie-para-todos-os-modelos)). Por isso ela é montada e salva uma única vez no `02`, e todos os outros notebooks só leem o arquivo, com o mesmo `NOME`. O `02` guarda as configurações num `_config.json` ao lado da tabela e para com erro se alguém tentar gravar outra configuração com o mesmo `NOME`.
 
@@ -251,7 +257,7 @@ Pelo mesmo motivo, a entrada de cada modelo é gerada uma vez (`04`–`06`) e sa
 3. **Calendário diário completo** (`complete_daily_calendar`, em `src/processing.py`): quando aplicado a `df_analysis`, cria uma linha para cada dia do período configurado para cada estação que já está nesse DataFrame. Dias sem observação recebem `NaN`. A função não consulta a API, não escolhe estações e não restringe os dados à Califórnia: o conjunto de estações vem da seleção carregada antes dela. Também é chamada por `build_model_dataset`, no `notebooks/02_serie_modelos.ipynb`.
 4. **Tabela de modelagem** (`notebooks/02_serie_modelos.ipynb` → `src/model_data.py`): cria rótulos, splits cronológicos, seleção de estações pelo treino, pontos escondidos e normalização, e salva a `serie` em `data/exports/`.
 5. **Entrada de cada modelo** (`src/model_inputs.py`, `src/model_exports.py`): guia no `notebooks/03_guia_bases_modelos.ipynb`; geradas e salvas nos `notebooks/04_entradas_modelo1_gp.ipynb`, `05_entradas_modelo2_rgp.ipynb` e `06_entradas_modelo3_gplvm.ipynb`.
-6. **Modelos e métricas** (`src/evaluation.py`): nos notebooks dos modelos (`07`–`09`, futuros), que leem as entradas salvas.
+6. **Modelos e métricas**: o RGP‑t é ajustado e avaliado em `notebooks/08_modelo2_rgp.ipynb` com `src/model2_rgp.py` e as métricas comuns de `src/evaluation.py`; os notebooks `07` e `09` ainda não estão implementados.
 
 **Sobre as saídas salvas nos notebooks:** os resultados já exibidos em `análise_seleção.ipynb` podem ser de uma execução anterior, com período e seleção de estações diferentes. Para saber quais dados estão sendo usados agora, confira `USGS.date_start`/`USGS.date_end` e a coluna de estado do arquivo `..._selected.csv`; ao alterar os arquivos ou a configuração, reexecute as células do notebook.
 
@@ -407,9 +413,9 @@ Os arquivos ficam em `data/exports/<NOME>/`, ao lado de um `config.json` com as 
 
 O `03_guia_bases_modelos.ipynb` mostra as três funções em uso, o formato da saída e as métricas. Os detalhes de cada uma estão em [Como cada modelo lê a tabela](#como-cada-modelo-lê-a-tabela).
 
-### Passo 4: ler a entrada nos notebooks dos modelos (`07`–`09`, futuros)
+### Passo 4: ler a entrada nos notebooks dos modelos (`07`–`09`)
 
-Os notebooks dos modelos não montam nada: leem a entrada salva e a convertem nos arrays. As funções `gp_arrays`, `rgp_arrays` e `gplvm_arrays` devolvem exatamente o mesmo que `gp_inputs`, `rgp_inputs` e `gplvm_inputs`:
+Os notebooks dos modelos não montam a base: leem a entrada salva e a convertem nos arrays. As funções `gp_arrays`, `rgp_arrays` e `gplvm_arrays` devolvem exatamente o mesmo que `gp_inputs`, `rgp_inputs` e `gplvm_inputs`. O fluxo completo do RGP‑t está no notebook `08_modelo2_rgp.ipynb`:
 
 ```python
 from src.model_exports import (load_inputs, gp_arrays, gp_global_arrays, rgp_arrays, gplvm_arrays,
@@ -847,9 +853,9 @@ Até o momento, o repositório não inclui uma suíte de testes automatizados fo
 
 ## Observações finais
 
-Este projeto é um ambiente de preparação e análise hidrológica local, com foco em dados de vazão e seleção de estações monitoradas pela USGS. A estrutura atual reflete um trabalho ativo em exploração e processamento, sem um modelo de previsão implementado como etapa final.
+Este projeto é um ambiente de preparação, análise e modelagem hidrológica local, com foco em dados de vazão e seleção de estações monitoradas pela USGS. O RGP‑t já tem uma implementação integrada à pipeline; os modelos GP Student‑t e Bayesian GPLVM continuam como etapas futuras.
 
-Para acompanhar o desenvolvimento, o ponto de entrada mais útil é a sequência de notebooks numerados (`01_download.ipynb` → `02_serie_modelos.ipynb` → `03_guia_bases_modelos.ipynb` → `04`–`06`, as entradas de cada modelo), junto com os módulos em `src/`.
+Para executar o RGP‑t, siga a sequência de notebooks numerados (`01_download.ipynb` → `02_serie_modelos.ipynb` → `05_entradas_modelo2_rgp.ipynb` → `08_modelo2_rgp.ipynb`), usando o `03_guia_bases_modelos.ipynb` como referência e os módulos em `src/`.
 
 ## Referências da USGS
 
