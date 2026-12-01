@@ -42,6 +42,14 @@ Os modelos (GP Student‑t, RGP‑t e Bayesian GPLVM) ainda não estão implemen
 
 **Regras comuns:** parâmetros ajustados só no `treino`; hiperparâmetros escolhidos na `validacao`; limiar de alerta e fatores conformais na `calibracao`; o `teste` só mede. A otimização de hiperparâmetros prevista no relatório técnico é a Bayesiana com BoTorch; quem usar outra ferramenta (por exemplo, Optuna) deve declarar isso na comparação.
 
+**Regra de escolha dos hiperparâmetros (a mesma nos três modelos, declarada antes de rodar):** cada candidato é treinado só no `treino` das estações de desenvolvimento, com o mesmo número de iterações para todos, e avaliado na `validacao`.
+
+1. `posto_is`: posto do candidato pelo interval score do forecast em cada horizonte (h = 1, 7, 30), com a média dos três postos. Cada horizonte pesa igual, sem que a escala maior do h = 30 domine.
+2. `posto_nlpd`: posto pelo NLPD nos dias escondidos da `validacao` (reconstrução).
+3. Nota = média de `posto_is` e `posto_nlpd`; vence a menor. Empate: menor interval score médio em h = 1, 7, 30.
+
+Limitações a declarar: o posto ignora a distância entre candidatos (mostre também os valores); o NLPD mede a reconstrução de dias normais, porque os escondidos são sorteados só entre dias sem rótulo; a detecção fica fora da regra, porque há poucos dias rotulados na `validacao` das estações de desenvolvimento, e a AUC da validação aparece só como aviso. No Modelo 1, a implementação está em `ordenar_candidatos`, no `notebooks/07_modelo1_gp.ipynb`.
+
 O roteiro de cada modelo, passo a passo, está em [Pipeline de cada modelo](#pipeline-de-cada-modelo).
 
 ## Pipeline de cada modelo
