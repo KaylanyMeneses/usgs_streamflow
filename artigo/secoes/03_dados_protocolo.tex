@@ -1,0 +1,517 @@
+\section{Metodologia}\label{sec:metodologia}\label{sec:dados}
+
+Os três modelos usam a mesma base, os mesmos dias escondidos, os mesmos
+blocos cronológicos e as mesmas métricas. Assim, as diferenças entre os
+resultados vêm dos modelos, e não dos dados. Esta seção descreve essa
+parte comum; o que é específico de cada modelo está na
+\cref{sec:modelos}.
+
+\noindent\textcolor{red!70!black}{\textbf{Nota para discussão:} A base e
+os dias avaliados podem ser comuns, mas os modelos podem dispor de
+informações temporais diferentes. Esclarecer essa diferença antes de
+atribuir os resultados apenas aos modelos.}
+
+% =========================================================================
+\subsection{Visão geral}\label{sec:visao_geral}
+
+A \cref{fig:fluxo} resume o fluxo do trabalho em três etapas. Na primeira,
+comum aos três modelos, as séries são baixadas do \gls{usgs}, filtradas,
+transformadas, divididas em blocos cronológicos e salvas em um único
+arquivo, com os dias escondidos já marcados
+(\cref{sec:dados_fonte,sec:dados_transf,sec:dados_blocos,sec:dados_escondidos,sec:dados_rotulos}).
+Na segunda, cada modelo lê esse arquivo no formato de que precisa
+(\cref{sec:modelos}). Na terceira, novamente comum, cada bloco cumpre um
+único papel: o treino ajusta os parâmetros, a validação escolhe os
+hiperparâmetros, a calibração ajusta os intervalos e o limiar de alerta, e
+o teste mede o resultado uma única vez
+(\cref{sec:dados_tarefas,sec:dados_selecao}).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figuras/fluxo.pdf}
+\caption{Fluxo do trabalho. (a) A base é montada uma única vez e lida pelos
+três modelos: 200 estações selecionadas só com o treino, vazão na escala
+$\log(1+Q)$ padronizada (\cref{eq:transf}), blocos cronológicos e 10\% dos
+dias de cada bloco fora do treino escondidos para medir a reconstrução.
+(b) Cada modelo lê a base no formato de que precisa. (c) Todos seguem o
+mesmo protocolo: os blocos, em escala de tempo, têm papéis fixos, e o teste
+é usado uma única vez. Os rótulos de problema do USGS servem apenas para
+avaliar a detecção.}
+\label{fig:fluxo}
+\end{figure*}
+
+% =========================================================================
+\subsection{Fonte e seleção das estações}\label{sec:dados_fonte}
+
+Os dados são vazões médias diárias (parâmetro \texttt{00060}, estatística
+\texttt{00003}, em ft$^3$/s) de estações fluviométricas do \gls{usgs},
+obtidas pela API OGC Water Data \citep{usgs}, de 1º de janeiro de 2010 a
+31 de dezembro de 2025 ($T = 5\,844$ dias). Foram consideradas as 1\,404
+séries de locais do tipo rio (\emph{stream}) de três estados com regimes
+hidrológicos distintos: Califórnia (1\,002 séries), com chuvas de inverno
+e verões secos; Montana (263), com degelo na primavera; e Minnesota (139),
+com rios que congelam no inverno. Quando uma estação tem mais de uma série,
+usa-se a série primária.
+
+Uma estação é elegível quando, no bloco de treino
+(\cref{sec:dados_blocos}), tem valor em pelo menos 95\% dos dias, vazão
+zero em no máximo 5\% deles, o que exclui rios intermitentes, e nenhuma
+vazão negativa. Os critérios olham apenas o treino, para que a seleção não
+use informação do futuro. Entre as elegíveis, sorteamos 200 estações com
+semente fixa: 122 na Califórnia, 42 em Montana e 36 em Minnesota. A
+mediana da vazão de cada estação vai de 0,48 a 32\,500~ft$^3$/s, com
+mediana de 83~ft$^3$/s entre as estações. Nenhum valor é imputado na
+montagem da base: dias sem medição ficam como faltantes, 1,5\% dos
+dias-estação no total.
+
+% =========================================================================
+\subsection{Transformação}\label{sec:dados_transf}
+
+Como a vazão varia em quatro ordens de grandeza entre estações e é muito
+assimétrica dentro de cada uma, os modelos trabalham na escala
+\begin{equation}
+  y_{s,t} = \frac{\log\!\big(1 + Q_{s,t}\big) - \bar{z}_s}{\hat{\sigma}_s},
+  \label{eq:transf}
+\end{equation}
+em que $Q_{s,t} \ge 0$ é a vazão da estação $s$ no dia $t$, em ft$^3$/s;
+$\log(1 + \cdot)$ comprime os valores altos e mantém definida a vazão zero;
+e $\bar{z}_s$ e $\hat{\sigma}_s$ são a média e o desvio padrão de
+$\log(1 + Q_{s,t})$ calculados só nos dias visíveis do treino da estação
+$s$. Assim, $y_{s,t} = 0$ corresponde à vazão típica da estação no treino,
+e uma unidade de $y$ corresponde a um desvio padrão dessa estação. Todas
+as métricas são reportadas nessa escala; para voltar a ft$^3$/s, basta
+inverter \cref{eq:transf}.
+
+% =========================================================================
+\subsection{Blocos cronológicos}\label{sec:dados_blocos}
+
+Dias vizinhos têm vazões muito parecidas. Por isso, a divisão entre ajuste
+e avaliação é feita em blocos de tempo contíguos, com as mesmas datas de
+corte para todas as estações (\cref{tab:blocos}). Cada bloco tem um único
+papel: o \emph{treino} ajusta os parâmetros de cada modelo; a
+\emph{validação} escolhe os hiperparâmetros; a \emph{calibração} fixa o
+limiar de alerta e os fatores conformais; e o \emph{teste} é usado uma
+única vez, para as métricas finais. Nenhuma decisão olha o teste.
+
+\begin{table*}[t]
+\caption{Blocos cronológicos da base (200 estações). \emph{Visíveis}:
+valores que os modelos podem ler. \emph{Escondidos}: valores que existem,
+mas foram retirados dos modelos para medir a reconstrução
+(\cref{sec:dados_escondidos}). \emph{Rotulados}: dias visíveis com código
+de problema do USGS (\cref{sec:dados_rotulos}).}
+\label{tab:blocos}
+\centering
+\small
+\begin{tabular}{llrrrrrl}
+\toprule
+Bloco & Período & Dias & Faltantes & Visíveis & Escondidos & Rotulados & Uso \\
+\midrule
+Treino     & 01/01/2010 -- 07/08/2019 & 3\,506 & 0,1\% & 700\,629 & 0       & 2\,951 & ajuste dos parâmetros \\
+Validação  & 08/08/2019 -- 31/12/2021 & 877    & 2,1\% & 154\,718 & 16\,993 & 525    & escolha dos hiperparâmetros \\
+Calibração & 01/01/2022 -- 07/08/2023 & 584    & 1,9\% & 103\,270 & 11\,342 & 417    & limiar e fatores conformais \\
+Teste      & 08/08/2023 -- 31/12/2025 & 877    & 6,1\% & 148\,467 & 16\,305 & 552    & métricas finais \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+O bloco de teste contém os dados mais recentes, e parte deles ainda não
+foi revisada pelo \gls{usgs}: 4\,106 dos seus valores visíveis têm status
+provisório e podem conter erros ainda não corrigidos nem rotulados. Por
+isso, as métricas de teste também são reportadas separando dados aprovados
+e provisórios.
+
+% =========================================================================
+\subsection{Dias escondidos}\label{sec:dados_escondidos}
+
+Para medir a reconstrução, é preciso saber o valor verdadeiro de dias que
+o modelo não viu. Em cada estação e em cada bloco fora do treino, sorteamos
+10\% dos dias elegíveis, isto é, dias que têm valor e não têm código de
+problema, e os retiramos da entrada de todos os modelos. Cada dia tem dois
+indicadores:
+\begin{equation}
+  v_{s,t} = o_{s,t}\,\big(1 - e_{s,t}\big),
+  \label{eq:visivel}
+\end{equation}
+em que $o_{s,t} \in \{0, 1\}$ vale 1 se existe medição no dia $t$ da
+estação $s$; $e_{s,t} \in \{0, 1\}$ vale 1 se o dia foi escondido; e
+$v_{s,t} \in \{0, 1\}$ vale 1 se o modelo pode ler o valor. Os modelos
+recebem apenas valores com $v_{s,t} = 1$; os valores com $e_{s,t} = 1$ são
+usados só para calcular as métricas. Os dias escondidos são isolados, de
+um dia cada, e foram sorteados uma única vez, com semente fixa. A base foi
+salva em um único arquivo lido pelos três modelos, o que garante que todos
+sejam avaliados exatamente nos mesmos dias.
+
+% =========================================================================
+\subsection{Rótulos de anomalia}\label{sec:dados_rotulos}
+
+O \gls{usgs} anexa a cada valor diário um status de aprovação e, quando é
+o caso, qualificadores \citep{usgs_codes}. O status é \emph{Approved},
+quando a revisão foi concluída e o valor é definitivo, ou
+\emph{Provisional}, quando o valor ainda pode ser revisado. Consideramos
+anômalo um dia com um dos cinco qualificadores que indicam valor afetado
+por uma condição de medição: gelo no local (\texttt{ICE}), mau
+funcionamento do equipamento (\texttt{EQUIP}), remanso, isto é, água
+represada a jusante que altera a relação entre nível e vazão
+(\texttt{BACKWATER}), condições de cheia no local (\texttt{FLOOD}) e
+manutenção do local (\texttt{MAINT}). Qualificadores de processamento,
+como \texttt{ESTIMATED} (valor estimado ou editado pelo \gls{usgs}) e
+\texttt{REVISED} (valor revisado depois de publicado), não são tratados
+como anomalia. No período inteiro, há 4\,755 dias rotulados em 88 das
+200 estações, 4\,445 deles visíveis aos modelos. No teste, são 552 dias
+visíveis rotulados, em 21 estações: 70\% por gelo, 26\% por equipamento,
+4\% por cheia e um dia por manutenção (\cref{tab:rotulos_blocos}).
+
+\begin{table}[!htbp]
+\caption{Dias visíveis com rótulo de problema do \gls{usgs}, por tipo e
+bloco. Um dia com mais de um código é contado uma vez, na ordem da
+tabela.}
+\label{tab:rotulos_blocos}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccc}
+\toprule
+ & Treino & Val. & Cal. & Teste \\
+\midrule
+Cheia (\texttt{FLOOD})          & 54     & 0   & 0   & 20 \\
+Gelo (\texttt{ICE})             & 2\,172 & 451 & 215 & 389 \\
+Equipamento (\texttt{EQUIP})    & 594    & 72  & 201 & 142 \\
+Remanso (\texttt{BACKWATER})    & 131    & 2   & 0   & 0 \\
+Manutenção (\texttt{MAINT})     & 0      & 0   & 1   & 1 \\
+\midrule
+Total                           & 2\,951 & 525 & 417 & 552 \\
+Estações com rótulo             & 69     & 27  & 19  & 21 \\
+Também \texttt{ESTIMATED} (\%)  & 59,6   & 88,4 & 86,1 & 94,0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Os rótulos nunca entram no ajuste nem na escolha dos hiperparâmetros:
+servem apenas para avaliar a detecção. Três características limitam essa
+avaliação. Primeiro, fora do treino quase todos os dias rotulados também
+trazem o código \texttt{ESTIMATED} (86\% a 94\%): o \gls{usgs} já
+substituiu o valor medido por uma estimativa, e o desvio que motivou o
+rótulo pode ter sido apagado. Segundo, os rótulos vêm em trechos longos:
+78\% dos dias rotulados do teste estão em sequências de 7 dias ou mais.
+Terceiro, os rótulos são incompletos: há problemas sem código, e uma mesma
+estação pode ter invernos rotulados com \texttt{ICE} em alguns anos e não
+em outros. Por isso, a precisão dos alertas deve ser lida como um limite
+inferior. Os rótulos de cheia, além disso, só aparecem no treino e no
+teste: a validação e a calibração não têm nenhum.
+
+% =========================================================================
+\subsection{Tarefas e métricas}\label{sec:dados_tarefas}
+
+Os três modelos entregam as mesmas saídas: para cada estação e dia, uma
+média, um intervalo de 95\% e um escore de anomalia; e, para cada origem e
+horizonte de previsão, uma média e um intervalo de 95\%. Com elas, medimos
+três tarefas separadas.
+
+\paragraph{Reconstrução.} Nos dias escondidos do teste (16\,305 valores),
+comparamos o valor verdadeiro com a previsão do modelo, feita só com os
+dias visíveis. Medimos \gls{rmse}, \gls{mae}, \gls{nlpd}
+(\cref{eq:nlpd}), cobertura do intervalo de 95\% e \emph{interval score}
+(\cref{eq:interval_score}).
+
+\noindent\textcolor{red!70!black}{\textbf{Nota para discussão:} Na
+reconstrução, o Modelo 2 usa apenas o passado; o Modelo 3 descrito
+também usa dias posteriores. Esclarecer o objetivo da comparação e
+explicitar a diferença de informação disponível.}
+
+\paragraph{Detecção.} Nos dias visíveis do teste, comparamos o escore de
+anomalia com os rótulos pela \gls{auc} (\cref{eq:auc}). Um dia gera alerta
+quando o seu escore passa de um limiar fixado na calibração:
+\begin{equation}
+  \lambda = \hat{F}^{-1}_{\mathrm{cal}}(0{,}99),
+  \qquad
+  \mathrm{alerta}_{s,t} = \mathbb{I}\{a_{s,t} > \lambda\},
+  \label{eq:limiar}
+\end{equation}
+em que $a_{s,t}$ é o escore do dia $t$ da estação $s$;
+$\hat{F}^{-1}_{\mathrm{cal}}(0{,}99)$ é o quantil de 99\% dos escores dos
+dias visíveis da calibração; e $\lambda$ é o limiar. O limiar não usa os
+rótulos, e por construção cerca de 1\% dos dias de calibração geram
+alerta. Com os alertas, medimos precisão e revocação
+(\cref{sec:fund_aval}). Como os rótulos são incompletos e, na maioria,
+marcam valores estimados, a detecção também é medida com picos
+sintéticos, que têm gabarito exato: soma-se $+3$ ou $+5$ em $y$ a um único
+dia de metade das janelas limpas do teste (sem rótulo e sem dia
+faltante), e a \gls{auc} mede se o escore separa as janelas com pico das
+intactas. O tamanho do pico é justificado na \cref{sec:dados_eda}.
+
+\noindent\textcolor{red!70!black}{\textbf{Nota para discussão:} Definir
+com o grupo as janelas, os dias e os picos usados por cada modelo e se a
+comparação será pareada. O experimento de picos do Modelo 2 ainda está
+pendente.}
+
+\paragraph{Previsão.} A previsão simula o uso real: em uma data de origem
+$t_0$, o modelo lê apenas os dias visíveis até $t_0$ e prevê os dias
+seguintes. As origens e os alvos são
+\begin{equation}
+  \begin{aligned}
+    t_0 &\in \{\, t^{\mathrm{ini}}_b - 1 + 30j \;:\; j = 0, 1, \dots \,\},\\
+    t &= t_0 + h, \qquad h \in \{1, 7, 30\},
+  \end{aligned}
+  \label{eq:origens}
+\end{equation}
+em que $t^{\mathrm{ini}}_b$ é o primeiro dia do bloco $b$; $j$ numera as
+origens, espaçadas de 30 dias; $h$ é o horizonte, em dias; e $t$ é o dia
+previsto. Só entram alvos dentro do mesmo bloco, que tenham valor e não
+tenham rótulo de problema. No teste, são 30 origens por estação e cerca de
+5\,500 alvos avaliados por horizonte. Os três horizontes são previstos em
+cada origem e avaliados separadamente. Para cada horizonte, medimos
+\gls{rmse}, \gls{mae}, cobertura e \emph{interval score}.
+
+\paragraph{Linhas de base.} Toda previsão é comparada a duas referências
+simples. A persistência repete o último valor visível até a origem,
+$\hat{y}_{s,t_0+h} = y_{s,t^\star}$, em que
+$t^\star = \max\{t' \le t_0 : v_{s,t'} = 1\}$. A climatologia usa a média
+de $y$ no mesmo dia do ano, nos dias visíveis do treino da estação. Nas
+duas, o intervalo de 95\% vem dos quantis dos erros correspondentes no
+treino, por estação e, na persistência, por horizonte; como os dos
+modelos, ele recebe o fator conformal de cada horizonte
+(\cref{sec:dados_selecao}). Um modelo útil precisa superar ambas.
+
+% =========================================================================
+\subsection{Calibração e escolha dos hiperparâmetros}\label{sec:dados_selecao}
+
+Os intervalos de cada modelo são ajustados pela calibração conformal
+(\cref{eq:residuo_conformal,eq:intervalo_conformal}), com fatores calculados
+nos dias escondidos da calibração, para a reconstrução, e nos alvos da
+calibração, separadamente para cada horizonte, para a previsão.
+
+Os hiperparâmetros de cada modelo são escolhidos apenas na validação. A
+regra de escolha, definida antes das execuções e proposta como regra
+comum aos três modelos, usa dois objetivos, a \gls{nlpd} dos dias
+escondidos e o \emph{interval score} médio da previsão nos três
+horizontes:
+\begin{equation}
+  \begin{split}
+    \Theta_{\mathrm{emp}} &= \big\{\boldsymbol\theta \in \Theta_{\mathrm{av}} :
+      \mathrm{NLPD}(\boldsymbol\theta) \\
+    &\qquad\quad \le \mathrm{NLPD}_{\min} + 0{,}02\,|\mathrm{NLPD}_{\min}|\big\}, \\
+    \boldsymbol\theta^\star &= \arg\min_{\boldsymbol\theta \in \Theta_{\mathrm{emp}}}
+      \mathrm{IS}(\boldsymbol\theta),
+  \end{split}
+  \label{eq:regra_escolha}
+\end{equation}
+em que $\boldsymbol{\theta}$ é uma configuração de hiperparâmetros;
+$\Theta_{\mathrm{av}}$ é o conjunto das configurações avaliadas na busca;
+$\mathrm{NLPD}(\boldsymbol{\theta})$ e $\mathrm{IS}(\boldsymbol{\theta})$
+são a \gls{nlpd} e o \emph{interval score} da configuração na validação;
+$\mathrm{NLPD}_{\min}$ é a menor \gls{nlpd} entre as avaliadas;
+$\Theta_{\mathrm{emp}}$ reúne as configurações empatadas, até 2\% acima da
+melhor; e $\boldsymbol{\theta}^\star$ é a escolhida. Ou seja, vence a
+menor \gls{nlpd}, e configurações praticamente empatadas são decididas
+pela qualidade da previsão. No Modelo~3, as configurações avaliadas são
+propostas por otimização Bayesiana multiobjetivo com o BoTorch
+\citep{balandat2020}, usando a função de aquisição qLogNEHVI
+\citep{daulton2021,ament2023}. O método de busca, o número de
+configurações avaliadas e a regra efetivamente usada por cada modelo estão
+na \cref{tab:comp_hiper}.
+
+% =========================================================================
+\subsection{Análise exploratória}\label{sec:dados_eda}
+
+Esta seção descreve a base em seis aspectos, cada um ligado a uma decisão
+do protocolo ou a um resultado da \cref{sec:resultados}: os regimes de
+cada estado, o comportamento de cada estação, a memória das séries, os
+valores extremos, o tamanho dos picos sintéticos usados na detecção e a
+representatividade dos dias escondidos. As análises que orientam escolhas
+de modelagem usam só o bloco de treino; os demais blocos aparecem apenas
+para descrição.
+
+% ---------------------------------------------------------------------
+\paragraph{Regimes por estado.}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{series_por_estado.pdf}
+\caption{As 200 séries ao longo do período, na escala $y$
+(\cref{eq:transf}), com um painel por estado. Cada linha cinza é a média
+mensal de uma estação; a faixa colorida reúne 50\% das estações do estado
+(do quantil de 25\% ao de 75\%), e a linha forte é a mediana do estado. O
+fundo cinza marca os blocos de validação, calibração e teste. O eixo
+vertical é o mesmo nos três painéis.}
+\label{fig:series_estado}
+\end{figure*}
+
+A \cref{fig:series_estado} mostra as 200 séries ao mesmo tempo, separadas
+por estado. Os três estados têm regimes distintos. Na Califórnia, o pico
+ocorre no inverno, com as chuvas, e a variação entre anos é grande: 2011,
+2017, 2019 e 2023 foram muito úmidos, e a mediana do estado fica abaixo da
+média do treino de 2012 a 2016, um período de seca. Em Montana, o pico de
+degelo do fim da primavera se repete todo ano com forma quase igual, e só
+a sua altura muda. Em Minnesota, a série é mais irregular, com anos
+inteiros acima ou abaixo da média. Nos três estados, a faixa central é
+estreita perto da mediana: estações de um mesmo estado sobem e descem
+juntas. Isso motiva modelos que compartilham informação entre estações,
+como os Modelos~2 e~3. Algumas linhas individuais, porém, saem da faixa
+de $-3$ a $3$, sobretudo na Califórnia: são estações cujo nível muda ao
+longo do tempo, um desafio para os três modelos.
+
+% ---------------------------------------------------------------------
+\paragraph{Estações individualmente.}
+A \cref{tab:estacoes}, no apêndice, lista as 200 estações, ordenadas por
+estado e, dentro dele, pela época do pico sazonal, com área de drenagem,
+vazão mediana, completude no treino e número de dias rotulados. Os rótulos
+de problema se concentram em Montana e Minnesota: os dois estados reúnem
+39\% das estações, mas 80\% dos dias rotulados (3\,816 de 4\,755), e 61 das
+suas 78 estações têm algum rótulo, contra 27 das 122 da Califórnia. Isso
+condiz com o predomínio dos rótulos de gelo (\cref{sec:dados_rotulos}).
+
+% ---------------------------------------------------------------------
+\paragraph{Memória das séries.}
+
+\begin{table}[!htbp]
+\caption{Autocorrelação de $y$ por estação, no treino: correlação entre a
+vazão de um dia, $y(t)$, e a de $h$ dias depois, $y(t+h)$, na mesma
+estação. Mediana entre as 200 estações, com o 1º e o 3º quartis entre
+colchetes. Sem sazonalidade: $y$ menos a mediana da sua semana do ano na
+estação. 1 indica que $y(t+h)$ é determinado por $y(t)$; 0, que não há
+relação.}
+\label{tab:eda_autocorr}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcc}
+\toprule
+Horizonte & $y$ & $y$ sem sazonalidade \\
+\midrule
+$h=1$ dia   & 0,99 [0,97; 0,99] & 0,96 [0,94; 0,98] \\
+$h=7$ dias  & 0,89 [0,82; 0,92] & 0,78 [0,70; 0,85] \\
+$h=30$ dias & 0,64 [0,54; 0,72] & 0,50 [0,42; 0,63] \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A \cref{tab:eda_autocorr} mede quanto a vazão de um dia diz sobre a vazão
+de $h$ dias depois, nos mesmos horizontes usados na previsão. Entre dias
+seguidos, a correlação mediana é 0,99: a vazão quase não muda de um dia
+para o outro. Na previsão, por isso, repetir o último valor (a
+persistência) já acerta quase tudo em $h=1$, e é a referência mais difícil
+de superar. Na reconstrução, um dia escondido entre dois dias visíveis é
+fácil de preencher, porque os vizinhos quase o determinam. A correlação
+cai para 0,89 em $h=7$ e 0,64 em $h=30$, e é nesses horizontes que sobra
+espaço para um modelo superar a persistência. Retirando a sazonalidade,
+ela cai para 0,78 e 0,50: a diferença é a parte da previsibilidade que vem
+só da época do ano, já capturada pela climatologia; o restante vem da
+memória dos eventos, como uma cheia ou uma seca em curso, que só um modelo
+que lê a série consegue usar.
+
+% ---------------------------------------------------------------------
+\paragraph{Valores extremos.}
+
+\begin{table}[!htbp]
+\caption{Frequência de valores extremos de $y$ nos dias visíveis do
+treino, comparada com a da Gaussiana. Como $y$ é padronizado por estação,
+$|y|>k$ é um dia a mais de $k$ desvios-padrão da média da sua estação;
+acima são cheias, abaixo são vazões baixas. Razão: observado dividido
+pelo esperado na Gaussiana.}
+\label{tab:eda_cauda}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccccc}
+\toprule
+ & \multicolumn{3}{c}{Observado (\%)} & & \\
+\cmidrule(lr){2-4}
+Dias com & total & acima & abaixo & Gaussiana (\%) & Razão \\
+\midrule
+$|y|>2$ & 4,36  & 3,63  & 0,73  & 4,55   & 1,0 \\
+$|y|>3$ & 0,75  & 0,66  & 0,088 & 0,27   & 2,8 \\
+$|y|>4$ & 0,20  & 0,16  & 0,040 & 0,0063 & 32 \\
+$|y|>5$ & 0,069 & 0,050 & 0,019 & 0,00006   & 1\,197 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A \cref{tab:eda_cauda} compara a frequência de dias extremos com a que a
+distribuição Gaussiana prevê. Até dois desvios-padrão, $y$ se comporta
+como Gaussiano (4,36\% dos dias, contra 4,55\%). Além disso, os extremos
+ficam cada vez mais frequentes do que a Gaussiana prevê: 2,8 vezes acima
+de três desvios, 32 vezes acima de quatro e cerca de 1\,200 vezes acima
+de cinco. A maioria está acima da média, isto é, são cheias: 88\% dos dias com
+$|y| > 3$ e 72\% dos dias com $|y| > 5$. Uma
+verossimilhança Gaussiana trataria esses dias como quase impossíveis e
+deslocaria o ajuste para explicá-los; a Student-$t$ (\cref{sec:fund_t})
+lhes dá probabilidade suficiente para que pesem menos no ajuste.
+
+% ---------------------------------------------------------------------
+\paragraph{Tamanho dos picos sintéticos.}
+
+\begin{table}[!htbp]
+\caption{Com que frequência um dia real do treino já se parece com um
+pico sintético. Salto: $y(t)-y(t-1)$. Desvio dos vizinhos:
+$y(t)-\tfrac12[y(t-1)+y(t+1)]$, que um pico de $+A$ inserido no dia $t$
+aumenta exatamente em $A$. Porcentagem dos 700\,073 dias visíveis com os
+dois vizinhos visíveis.}
+\label{tab:eda_picos}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccc}
+\toprule
+ & \multicolumn{2}{c}{Salto (\%)} & \multicolumn{2}{c}{Desvio dos vizinhos (\%)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Maior que & para cima & em módulo & para cima & em módulo \\
+\midrule
+1 & 0,72   & 1,16  & 0,33   & 0,61 \\
+2 & 0,16   & 0,24  & 0,060  & 0,096 \\
+3 & 0,048  & 0,073 & 0,016  & 0,024 \\
+5 & 0,0089 & 0,012 & 0,0023 & 0,0029 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Os rótulos do \gls{usgs} não testam a forma mais simples de anomalia, um
+dia que foge do padrão: são, na maioria, valores estimados em trechos
+longos (\cref{sec:dados_rotulos}). Por isso, a detecção também é medida
+com picos sintéticos (\cref{sec:dados_tarefas}). A \cref{tab:eda_picos}
+mostra que o tamanho de pico usado é raro nos dados reais. O desvio típico
+de um dia em relação à média dos dois vizinhos é de 0,014 (mediana), e
+99\% dos dias ficam abaixo de 0,79. Um desvio maior que 3 para cima ocorre
+em só 0,016\% dos dias, um em cerca de 6\,300, e maior que 5 em 0,0023\%.
+O pico inserido é, portanto, um dia claramente fora do padrão, e o teste
+tem gabarito exato. O resultado vale para esse tipo de anomalia, e não
+para anomalias reais em geral.
+
+% ---------------------------------------------------------------------
+\paragraph{Representatividade dos dias escondidos.}
+
+\begin{table*}[!htbp]
+\caption{Distribuição de $y$ nos dias escondidos e nos dias visíveis sem
+rótulo de problema (o conjunto de onde foram sorteados), em cada bloco.
+P5 a P95: quantis. KS: distância de Kolmogorov--Smirnov entre as duas
+distribuições, a maior diferença entre as suas funções acumuladas
+(0 = idênticas, 1 = totalmente diferentes).}
+\label{tab:eda_escondidos}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llrrrrrrrrr}
+\toprule
+Bloco & Grupo & $n$ & Média & Desvio & P5 & P25 & Mediana & P75 & P95 & KS \\
+\midrule
+Validação  & escondidos       & 16\,993  & $-$0,21 & 0,92 & $-$1,46 & $-$0,79 & $-$0,30 & 0,29 & 1,34 & 0,005 \\
+           & visíveis normais & 154\,193 & $-$0,22 & 0,93 & $-$1,45 & $-$0,80 & $-$0,30 & 0,30 & 1,33 & \\
+\addlinespace
+Calibração & escondidos       & 11\,342  & 0,05    & 1,44 & $-$1,54 & $-$0,82 & $-$0,20 & 0,73 & 2,23 & 0,005 \\
+           & visíveis normais & 102\,853 & 0,04    & 1,45 & $-$1,55 & $-$0,82 & $-$0,19 & 0,72 & 2,22 & \\
+\addlinespace
+Teste      & escondidos       & 16\,305  & $-$0,07 & 1,21 & $-$1,41 & $-$0,78 & $-$0,22 & 0,50 & 1,64 & 0,007 \\
+           & visíveis normais & 147\,915 & $-$0,07 & 1,24 & $-$1,43 & $-$0,79 & $-$0,22 & 0,52 & 1,64 & \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Os dias escondidos (\cref{sec:dados_escondidos}) foram sorteados entre os
+dias com valor e sem rótulo de problema. A \cref{tab:eda_escondidos}
+compara a distribuição de $y$ neles com a dos dias visíveis sem rótulo, em
+cada bloco: médias, desvios e quantis praticamente coincidem, e a
+distância de Kolmogorov--Smirnov fica entre 0,005 e 0,007. O sorteio,
+portanto, não favoreceu dias fáceis nem difíceis, e a reconstrução mede o
+caso típico. Os dias escondidos são, porém, isolados, enquanto os dados
+realmente faltantes estão quase todos em buracos longos: fora do treino,
+93\% a 98\% dos dias faltantes estão em buracos de mais de 30 dias. A
+reconstrução mede, portanto, o preenchimento de dias avulsos.

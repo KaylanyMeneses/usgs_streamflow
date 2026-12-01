@@ -1,0 +1,260 @@
+\subsection{Modelo 3: Bayesian GPLVM sobre janelas}
+\label{sec:m3}
+
+O Modelo~3 não descreve a série dia a dia. Ele aprende as formas típicas de
+um trecho de $W$ dias consecutivos, chamado \emph{janela}, e resume cada
+janela em um código de $Q$ números. Um decodificador formado por GPs leva
+o código de volta aos $W$ valores da janela. As três tarefas usam a mesma
+operação: inferir o código de uma janela a partir dos seus dias visíveis e
+decodificar os dias que se quer prever. O que muda de uma tarefa para outra
+é qual janela é montada em torno do dia de interesse
+(\cref{tab:m3_tarefas}).
+
+\paragraph{Janelas.}
+A série padronizada de cada estação (\cref{eq:transf}) é cortada em
+janelas de $W$ dias, sempre dentro de um mesmo bloco, e as janelas das 200
+estações formam um único conjunto. A janela $n$ é o vetor
+$\by_n = (y_{n1}, \dots, y_{nW})$, em que:
+\begin{itemize}\setlength{\itemsep}{0pt}
+  \item $y_{nd}$: valor padronizado do dia $d$ da janela $n$;
+  \item $m_{nd} \in \{0, 1\}$: máscara; vale 1 se o dia tem valor visível e 0 se ele está escondido (\cref{sec:dados_escondidos}) ou não tem medição.
+\end{itemize}
+Células com $m_{nd} = 0$ não entram em nenhum termo do modelo. No treino,
+janelas com mais de 50\% de células invisíveis são descartadas.
+
+\paragraph{Modelo gerador.}
+É o GPLVM da \cref{eq:gplvm}, aplicado a janelas e com ruído Student-$t$
+por célula \citep{lawrence2005,titsias2010}:
+\begin{align}
+  \bx_n &\sim \N(\mathbf{0}, I_Q), \qquad f_d \sim \mathcal{GP}(c_d, k), \notag\\
+  \tau_{nd} &\sim \mathrm{Gama}\big(\tfrac{\nu}{2}, \tfrac{\nu}{2}\big), \notag\\
+  y_{nd} \mid \bx_n, \tau_{nd} &\sim \N\big(f_d(\bx_n),\, \sigma^2/\tau_{nd}\big),
+  \label{eq:m3_gerador}
+\end{align}
+em que:
+\begin{itemize}\setlength{\itemsep}{0pt}
+  \item $\bx_n \in \mathbb{R}^Q$: código da janela $n$, com priori normal padrão;
+  \item $f_d$: GP que dá o valor da posição $d$ da janela a partir do código; os $W$ GPs formam o decodificador;
+  \item $c_d$: média constante do GP da posição $d$;
+  \item $k$: kernel RBF-ARD da \cref{eq:rbf_ard}, sobre os códigos, o mesmo para as $W$ posições;
+  \item $\sigma^2$: variância do ruído, comum a todas as células;
+  \item $\tau_{nd}$: precisão própria da célula; integrada, ela torna $y_{nd} \mid \bx_n$ uma Student-$t$ (\cref{eq:t_densidade}), e um dia extremo pesa menos no ajuste;
+  \item $\nu$: graus de liberdade; quanto menor, mais pesadas as caudas.
+\end{itemize}
+Cada $f_d$ é um GP esparso, com $M$ pontos de indução $\mathbf{Z}_d$ e
+valores $\bu_d = f_d(\mathbf{Z}_d)$ (\cref{sec:fund_esparso}).
+
+\paragraph{Inferência variacional.}
+A posteriori é aproximada por
+\begin{equation}
+  q = \prod_{n} \N\big(\bx_n \mid \boldsymbol\mu_n, \mathrm{diag}(\mathbf{s}_n^2)\big)
+      \prod_{d} q(\bu_d) \prod_{n,d} q(\tau_{nd}),
+  \label{eq:m3_q}
+\end{equation}
+em que:
+\begin{itemize}\setlength{\itemsep}{0pt}
+  \item $\boldsymbol\mu_n, \mathbf{s}_n$: média e desvios-padrão do código da janela $n$, como na \cref{eq:q_x};
+  \item $q(\bu_d) = \N(\mathbf{m}_d, \mathbf{S}_d)$: distribuição dos valores de indução da posição $d$;
+  \item $q(\tau_{nd})$: distribuição gama da precisão de cada célula.
+\end{itemize}
+O ELBO de cada janela é
+\begin{multline}
+  \mathcal{L}_n = \sum_{d=1}^{W} m_{nd}\Big(
+    \E_q\big[\log p(y_{nd} \mid f_d(\bx_n), \tau_{nd})\big]
+    - \KL\big(q(\tau_{nd}) \,\|\, p(\tau_{nd})\big)\Big) \\
+  - \KL\big(q(\bx_n) \,\|\, p(\bx_n)\big),
+  \label{eq:m3_elbo}
+\end{multline}
+em que:
+\begin{itemize}\setlength{\itemsep}{0pt}
+  \item $p(y_{nd} \mid f_d(\bx_n), \tau_{nd})$: a normal da \cref{eq:m3_gerador};
+  \item $m_{nd}$: máscara, que retira da soma as células sem valor visível \citep[Seç.~3.6]{lalchand2022};
+  \item $\E_q[\cdot]$: valor esperado sob $q(\bx_n)$, $q(f_d)$ e $q(\tau_{nd})$; mede quanto o código explica os dias visíveis;
+  \item os dois termos KL: custo de afastar a precisão da célula e o código das suas prioris.
+\end{itemize}
+Dado $q(f_d)$, o $q(\tau_{nd})$ ótimo tem forma fechada
+(\cref{eq:q_tau}), e o valor esperado sobre $f_d$ e $\tau_{nd}$ também. O
+valor esperado sobre $\bx_n$ é estimado com sorteios reparametrizados de
+$q(\bx_n)$: com ruído Student-$t$, as estatísticas $\Psi$ que dão forma
+fechada no Bayesian GPLVM original deixam de existir.
+
+\paragraph{Etapa A: treino.}
+O decodificador, $\sigma^2$ e os códigos das janelas de treino são
+ajustados juntos, maximizando
+\begin{equation}
+  \mathcal{L}_A = \frac{N}{B}\sum_{n \in \mathcal{B}} \mathcal{L}_n
+  - \sum_{d=1}^{W} \KL\big(q(\bu_d) \,\|\, p(\bu_d)\big),
+  \label{eq:m3_treino}
+\end{equation}
+em que:
+\begin{itemize}\setlength{\itemsep}{0pt}
+  \item $N$: número de janelas de treino;
+  \item $\mathcal{B}$: lote de $B = 1024$ janelas sorteado a cada passo;
+  \item $N/B$: fator que reescala a soma do lote para o tamanho do treino;
+  \item $\KL(q(\bu_d)\,\|\,p(\bu_d))$: termo do decodificador, contado uma vez.
+\end{itemize}
+São 3\,000 passos do otimizador Adam. Os códigos começam pela análise de
+componentes principais das janelas; só nessa inicialização as células
+invisíveis recebem a média da sua posição.
+
+\paragraph{Etapa B: janelas novas.}
+Com o decodificador congelado, só o código $q(\bx_*)$ de cada janela nova
+é otimizado, 200 passos, maximizando a \cref{eq:m3_elbo} com os dias visíveis daquela
+janela \citep[Seç.~4]{titsias2010}. O ponto de partida é o código da
+janela mais parecida, pela diferença quadrática média nos dias visíveis em
+comum, entre uma amostra de 8,192 janelas de treino. As janelas novas são
+independentes dado o decodificador e são otimizadas em lote.
+
+\paragraph{Distribuição preditiva.}
+Inferido o código, o valor da posição $d$ vem de $J$ sorteios:
+$\bx^{(j)} \sim q(\bx_*)$, $f^{(j)} \sim q\big(f_d(\bx^{(j)})\big)$ e
+$y^{(j)} = f^{(j)} + \sigma\,\epsilon^{(j)}$, com $\epsilon^{(j)}$ de uma
+Student-$t$ padrão com $\nu$ graus de liberdade. A média e os quantis de
+2,5\% e 97,5\% dos sorteios dão a previsão e o intervalo de 95\%. A
+densidade do valor verdadeiro $y_t$ é
+\begin{equation}
+  \log p(y_t \mid \text{dias visíveis}) \approx
+  \log \frac{1}{J} \sum_{j=1}^{J} \mathrm{St}\big(y_t \mid f^{(j)}, \sigma^2, \nu\big),
+  \label{eq:m3_logp}
+\end{equation}
+em que $\mathrm{St}(\cdot \mid f, \sigma^2, \nu)$ é a densidade
+Student-$t$ com centro $f$, escala $\sigma$ e $\nu$ graus de liberdade. O
+valor verdadeiro só é lido depois da inferência.
+
+\paragraph{Onde entra Monte Carlo.}
+Parte dos valores esperados tem forma fechada, e parte é estimada por
+Monte Carlo, isto é, pela média sobre sorteios:
+\begin{itemize}\setlength{\itemsep}{0pt}
+  \item forma fechada: no ELBO (\cref{eq:m3_elbo}), o valor esperado sobre $f_d$ e $\tau_{nd}$, dado o código;
+  \item no ajuste das Etapas A e B: o valor esperado sobre o código $\bx_n$, com um sorteio reparametrizado de $q(\bx_n)$ por passo, o que dá uma estimativa sem viés do ELBO e do seu gradiente;
+  \item no escore da janela (\cref{eq:m3_escore_janela}): o ELBO de cada janela, com 16 sorteios de $q(\bx_n)$;
+  \item na distribuição preditiva (\cref{eq:m3_logp}): $J = 100$ sorteios na reconstrução e na previsão, e $J = 32$ no escore do dia;
+  \item na previsão pela dinâmica: $J = 100$ códigos sorteados de $q(\bx)$ na origem, propagados pela \cref{eq:m3_dinamica} com um sorteio de $\boldsymbol\eta$ a cada passo e decodificados como na distribuição preditiva.
+\end{itemize}
+
+\begin{table}[t]
+\caption{Janela usada em cada tarefa do Modelo~3. Em todas, o código é
+inferido pela Etapa~B só com os dias visíveis da janela; $o$ é a origem da
+previsão e $h$, o horizonte.}
+\label{tab:m3_tarefas}
+\centering
+\footnotesize
+\begin{tabular}{p{1.7cm}p{3.4cm}p{2.0cm}}
+\toprule
+Tarefa & Janela & Saída \\
+\midrule
+Reconstrução & centrada no dia a prever & média, intervalo e $\log p$ do dia \\
+Escore da janela & blocos de $W$ dias sem sobreposição & $-\mathcal{L}_n$ por dia visível \\
+Escore do dia & centrada no dia, com o dia retirado & $-\log p$ do dia \\
+Previsão, $h < W$ & termina em $o+h$; dias após $o$ mascarados & última posição \\
+Previsão, $h \ge W$ & termina em $o$; código propagado pela dinâmica & posição do dia $o+h$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Reconstrução.}
+Cada dia sem valor visível ocupa a posição central de uma janela de $W$
+dias. Assim, o código é inferido com os dias visíveis dos dois lados, e o
+dia é previsto na sua posição pela \cref{eq:m3_logp}
+\citep[Eq.~21]{titsias2010}. A NLPD da reconstrução é a média de
+$-\log p$ nos dias escondidos.
+
+\paragraph{Detecção.}
+O modelo produz dois escores. O \textbf{escore da janela}, previsto no
+protocolo, corta cada bloco em janelas de $W$ dias sem sobreposição e dá a
+cada dia visível o escore da sua janela:
+\begin{equation}
+  e_n = -\frac{\mathcal{L}_n}{\sum_{d} m_{nd}},
+  \label{eq:m3_escore_janela}
+\end{equation}
+em que:
+\begin{itemize}\setlength{\itemsep}{0pt}
+  \item $\mathcal{L}_n$: ELBO da janela (\cref{eq:m3_elbo}), um limite inferior de $\log p(\by_n)$; quanto menor, menos plausível a janela;
+  \item $\sum_d m_{nd}$: número de dias visíveis; a divisão impede que uma janela com muitos faltantes pareça normal só por ter menos termos.
+\end{itemize}
+
+\textbf{O escore escolhido para representar o Modelo~3 é o escore do
+dia.} A escolha foi feita antes de olhar os resultados, por três motivos
+ligados ao problema:
+\begin{itemize}\setlength{\itemsep}{0pt}
+  \item os rótulos do USGS são por dia, e o escore da janela dá o mesmo valor aos $W$ dias da janela, sem dizer qual deles é atípico;
+  \item no escore da janela, um único dia atípico pesa só $1/W$ da soma; com $W = 30$, um pico de um dia fica diluído entre os outros 29;
+  \item os Modelos~1 e~2 dão um escore por dia (\cref{sec:fund_t}); com o escore do dia, a detecção dos três é comparada na mesma unidade.
+\end{itemize}
+O escore da janela continua calculado e reportado, por ser o do protocolo.
+
+O \textbf{escore do dia} mede quanto o valor de um dia surpreende o
+modelo, dados os seus vizinhos:
+\begin{equation}
+  e_t = -\log p\big(y_t \mid \by_{\setminus t}\big),
+  \label{eq:m3_escore_dia}
+\end{equation}
+em que:
+\begin{itemize}\setlength{\itemsep}{0pt}
+  \item $y_t$: valor visível do dia $t$;
+  \item $\by_{\setminus t}$: os demais dias visíveis da janela centrada em $t$;
+  \item $p(y_t \mid \by_{\setminus t})$: densidade preditiva da \cref{eq:m3_logp}; um valor alto de $e_t$ indica um dia que o modelo achou improvável.
+\end{itemize}
+Para cada dia visível da validação, da calibração e do teste, o cálculo
+segue quatro passos:
+\begin{enumerate}\setlength{\itemsep}{0pt}
+  \item monta-se a janela de $W$ dias centrada no dia $t$; perto do início ou do fim do bloco, ela é deslocada para caber inteira no bloco;
+  \item o dia $t$ é retirado da janela ($m_{nt} = 0$): o modelo não vê o valor que vai ser avaliado;
+  \item o código da janela é inferido pela Etapa~B com os demais dias visíveis, em 80 passos, partindo do código da janela mais parecida entre 8\,192 janelas de treino;
+  \item o valor do dia é previsto na sua posição com $J = 32$ sorteios, e $e_t$ é $-\log p$ do valor verdadeiro pela \cref{eq:m3_logp}.
+\end{enumerate}
+São, portanto, uma janela e uma inferência por dia visível. Os dois escores
+têm o seu próprio limiar de alerta, o quantil 99\% dos seus valores nos
+dias visíveis da calibração (\cref{eq:limiar}). Os rótulos não entram nos
+escores nem nos limiares.
+
+\paragraph{Previsão.}
+Numa origem $o$, o modelo lê só os dias visíveis até $o$ e prevê o dia
+$o+h$. O caminho depende do horizonte:
+\begin{itemize}\setlength{\itemsep}{0pt}
+  \item $h < W$, \emph{janela ancorada}: a janela vai de $o+h-W+1$ a $o+h$; os dias depois de $o$ são mascarados, o código é inferido com os dias até $o$, e o dia $o+h$ é decodificado na última posição;
+  \item $h \ge W$, \emph{dinâmica dos códigos}: o código da janela que termina em $o$ é levado $\lceil h/W \rceil$ janelas à frente por
+\end{itemize}
+\begin{equation}
+  \bx_{k+1} = A\,\bx_k + B\,\mathbf{s}_{k+1} + \mathbf{c} + \boldsymbol\eta,
+  \qquad \boldsymbol\eta \sim \N(\mathbf{0}, \Sigma),
+  \label{eq:m3_dinamica}
+\end{equation}
+em que:
+\begin{itemize}\setlength{\itemsep}{0pt}
+  \item $\bx_k$: código da janela $k$ de uma estação;
+  \item $A \in \mathbb{R}^{Q \times Q}$: passagem de uma janela para a seguinte;
+  \item $\mathbf{s}_{k+1}$: seno e cosseno do dia do ano no primeiro dia da janela $k+1$;
+  \item $B \in \mathbb{R}^{Q \times 2}$: efeito da época do ano;
+  \item $\mathbf{c}$: intercepto;
+  \item $\boldsymbol\eta$, $\Sigma$: ruído da transição e a sua covariância, estimada pelos resíduos.
+\end{itemize}
+$A$, $B$, $\mathbf{c}$ e $\Sigma$ vêm de mínimos quadrados sobre pares de
+janelas de treino consecutivas da mesma estação, com os códigos da
+Etapa~A. É uma versão linear, em dois passos, do VGPDS \citep{damianou2011}:
+$A$, $B$, $\mathbf{c}$ e $\Sigma$ são ajustados só com as médias
+$\boldsymbol\mu_n$ dos códigos de treino, sem a sua incerteza. Na
+previsão, a incerteza entra pelos sorteios do código da origem e do
+ruído $\boldsymbol\eta$. O código propagado é decodificado na
+posição $((h-1) \bmod W) + 1$. Com $W = 30$, os horizontes 1 e 7 usam a
+janela ancorada, e o horizonte 30 usa um passo da dinâmica.
+
+\paragraph{Hiperparâmetros e calibração.}
+$Q$, $M$, $W$ e $\nu$ não são ajustados por gradiente. Eles são escolhidos
+na validação por otimização Bayesiana multiobjetivo, numa grade de 108
+combinações: $Q \in \{2, 3, 5\}$, $M \in \{32, 64, 128\}$,
+$W \in \{7, 14, 30\}$ e $\nu \in \{3, 5, 10, 20\}$. Os dois objetivos são
+a NLPD nos dias escondidos e o \emph{interval score} médio da previsão. As
+quatro primeiras tentativas são pontos Sobol, e as quatro seguintes são
+propostas pela aquisição qLogNEHVI sobre dois GPs substitutos. A escolha
+segue a regra declarada antes de rodar (\cref{eq:regra_escolha}). Os
+intervalos de 95\% recebem a calibração conformal da
+\cref{sec:fund_aval} (Equações \ref{eq:residuo_conformal} e
+\ref{eq:intervalo_conformal}), com um fator para a reconstrução, calculado
+nos dias escondidos da calibração, e um para cada horizonte de previsão.
+
+\paragraph{Adaptações.}
+Em relação ao Bayesian GPLVM original \citep{titsias2010}, são escolhas do
+grupo: o ruído Student-$t$, a máscara no ELBO, o escore normalizado pelas
+células visíveis, o escore do dia, as janelas centradas e ancoradas e a
+dinâmica linear em dois passos (detalhes na \cref{app:m3}).

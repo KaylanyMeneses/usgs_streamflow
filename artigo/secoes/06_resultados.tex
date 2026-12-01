@@ -1,0 +1,733 @@
+\section{Resultados}
+\label{sec:resultados}
+
+Os três modelos seguem o protocolo da \cref{sec:metodologia}: parâmetros
+ajustados só no \emph{treino}, hiperparâmetros escolhidos só na
+\emph{validação}, limiar de alerta e fatores conformais só na
+\emph{calibração}, e o \emph{teste} medido uma única vez. Todos usam as
+mesmas 200 estações, os mesmos dias escondidos e as mesmas origens de
+previsão. As métricas são as da \cref{sec:fund_aval}, todas na escala $y$
+(\cref{eq:transf}):
+\begin{itemize}\setlength{\itemsep}{0pt}
+  \item \textbf{reconstrução}, nos dias escondidos: RMSE, MAE, NLPD,
+  cobertura do intervalo de 95\% e \emph{interval score} (IS);
+  \item \textbf{detecção}, nos dias visíveis, contra os rótulos do USGS:
+  AUC, e precisão e revocação com o limiar da calibração
+  (\cref{eq:limiar});
+  \item \textbf{previsão}, em cada horizonte $h \in \{1, 7, 30\}$:
+  RMSE, MAE, cobertura de 95\% e IS, ao lado da persistência e da
+  climatologia.
+\end{itemize}
+Nas tabelas, $\dagger$ marca um valor fixado pela própria calibração: nesse
+bloco, a cobertura conformal é 95\% e cerca de 1\% dos dias gera alerta por
+construção. Os resultados de cada modelo vêm primeiro (Seções
+\ref{sec:res_modelo1} a \ref{sec:res_modelo3}); a comparação entre eles
+está na \cref{sec:res_comparacao}.
+
+% =====================================================================
+\FloatBarrier
+\subsection{Modelo 1: GP Student-$t$}\label{sec:res_modelo1}
+% =====================================================================
+
+\begin{table}[t]
+\caption{Modelo~1: hiperparâmetros escolhidos na validação.}
+\label{tab:m1_config}
+\centering
+\small
+\begin{tabular}{lc}
+\toprule
+Hiperparâmetro & Valor \\
+\midrule
+Graus de liberdade $\nu$  & -- \\
+Pontos de indução $M$     & -- \\
+Período do kernel         & -- \\
+Método de busca           & -- \\
+Configurações testadas    & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\caption{Modelo~1 em cada bloco (escala $y$). Intervalos com o fator
+conformal.}
+\label{tab:m1_etapas}
+\centering
+\footnotesize
+\begin{tabular}{lccc}
+\toprule
+ & Val. & Cal. & Teste \\
+\midrule
+\multicolumn{4}{l}{\emph{Reconstrução}} \\
+RMSE                  & -- & -- & -- \\
+MAE                   & -- & -- & -- \\
+NLPD                  & -- & -- & -- \\
+Cobertura 95\%        & -- & -- & -- \\
+IS                    & -- & -- & -- \\
+\midrule
+\multicolumn{4}{l}{\emph{Detecção}} \\
+AUC                   & -- & -- & -- \\
+Alertas               & -- & -- & -- \\
+Acertos               & -- & -- & -- \\
+Precisão              & -- & -- & -- \\
+Revocação             & -- & -- & -- \\
+AUC, picos $+3$       & -- & -- & -- \\
+\midrule
+\multicolumn{4}{l}{\emph{Previsão}} \\
+RMSE, $h=1$           & -- & -- & -- \\
+RMSE, $h=7$           & -- & -- & -- \\
+RMSE, $h=30$          & -- & -- & -- \\
+MAE, $h=1$            & -- & -- & -- \\
+MAE, $h=7$            & -- & -- & -- \\
+MAE, $h=30$           & -- & -- & -- \\
+Cob., $h=1$           & -- & -- & -- \\
+Cob., $h=7$           & -- & -- & -- \\
+Cob., $h=30$          & -- & -- & -- \\
+IS, $h=1$             & -- & -- & -- \\
+IS, $h=7$             & -- & -- & -- \\
+IS, $h=30$            & -- & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Configuração.}
+% Modelo local ou global; hiperparâmetros; método de busca; configurações
+% candidatas e testadas; critério de escolha.
+
+\paragraph{Reconstrução.}
+% Texto.
+
+\paragraph{Detecção.}
+% Texto.
+
+\paragraph{Previsão.}
+% Texto.
+
+% =====================================================================
+\FloatBarrier
+\subsection{Modelo 2: RGP-$t$}\label{sec:res_modelo2}
+% =====================================================================
+
+\begin{table}[t]
+\caption{Modelo~2: hiperparâmetros escolhidos na validação.}
+\label{tab:m2_config}
+\centering
+\small
+\begin{tabular}{lc}
+\toprule
+Hiperparâmetro & Valor \\
+\midrule
+Graus de liberdade $\nu$  & 3 \\
+Defasagens (\emph{lags})  & 1 \\
+Pontos de indução da transição $M$ & 32 \\
+Pontos de indução da emissão & 16 \\
+Tamanho da GRU            & 32 \\
+Método de busca           & grade \\
+Configurações testadas    & 2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\caption{Modelo~2 em cada bloco (escala $y$). Intervalos com o fator
+conformal; na validação, cobertura e IS são retrospectivos.
+$\dagger$: valor determinado pela própria calibração.}
+\label{tab:m2_etapas}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccc}
+\toprule
+ & Val. & Cal. & Teste \\
+\midrule
+\multicolumn{4}{l}{\emph{Reconstrução}} \\
+RMSE                  & 0,407 & 0,919 & 0,759 \\
+MAE                   & 0,161 & 0,241 & 0,205 \\
+NLPD                  & 0,054 & 0,387 & 0,197 \\
+Cobertura 95\%        & 96,87\% & 95,01\%$^\dagger$ & 96,19\% \\
+IS                    & 2,729 & 4,690 & 3,950 \\
+\midrule
+\multicolumn{4}{l}{\emph{Detecção}} \\
+AUC                   & 0,512 & 0,366 & 0,360 \\
+Alertas               & 610 & 1\,033$^\dagger$ & 1\,073 \\
+Acertos               & 0 & 0 & 6 \\
+Precisão              & 0\% & 0\% & 0,56\% \\
+Revocação             & 0\% & 0\% & 1,09\% \\
+AUC, picos $+3$       & -- & -- & -- \\
+\midrule
+\multicolumn{4}{l}{\emph{Previsão}} \\
+RMSE, $h=1$           & 0,441 & 0,933 & 0,793 \\
+RMSE, $h=7$           & 0,560 & 0,986 & 0,907 \\
+RMSE, $h=30$          & 0,846 & 1,154 & 1,005 \\
+MAE, $h=1$            & 0,172 & 0,245 & 0,215 \\
+MAE, $h=7$            & 0,307 & 0,402 & 0,354 \\
+MAE, $h=30$           & 0,558 & 0,630 & 0,561 \\
+Cob., $h=1$           & 97,24\% & 95,04\%$^\dagger$ & 96,55\% \\
+Cob., $h=7$           & 97,49\% & 95,04\%$^\dagger$ & 96,55\% \\
+Cob., $h=30$          & 94,75\% & 95,05\%$^\dagger$ & 95,33\% \\
+IS, $h=1$             & 2,976 & 4,887 & 4,177 \\
+IS, $h=7$             & 3,659 & 5,271 & 4,997 \\
+IS, $h=30$            & 5,237 & 5,922 & 5,579 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\caption{Busca em grade do Modelo~2 na validação. NLPD: reconstrução;
+IS: média dos três horizontes de previsão, antes da calibração.}
+\label{tab:m2_busca}
+\centering
+\small
+\begin{tabular}{cccrr}
+\toprule
+$\nu$ & $L$ & $M$ & NLPD & IS \\
+\midrule
+\textbf{3} & \textbf{1} & \textbf{32} & \textbf{0,08184} & 3,74539 \\
+5 & 2 & 32 & 0,12030 & 3,68758 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Configuração.}
+Foram testadas duas configurações em uma grade (\cref{tab:m2_busca}),
+ambas com GRU de tamanho 32 e $M=32$. A candidata escolhida combina
+$\nu=3$ e uma defasagem; a outra combina $\nu=5$ e duas. Cada candidata
+foi ajustada por 300 iterações e avaliada com 100 amostras.
+
+A menor NLPD foi 0,08184; a margem de 2\% admite valores até
+aproximadamente 0,08348. A outra candidata teve NLPD 0,12030 e ficou fora
+da margem, embora seu IS médio de previsão fosse menor (3,68758 contra
+3,74539). Assim, o desempate pelo IS não foi necessário. Essa busca
+restrita não permite separar o efeito de $\nu$ do efeito das defasagens,
+pois ambos mudam entre as candidatas. O modelo escolhido foi reajustado
+por 1\,000 iterações e avaliado com 200 amostras; os valores do ajuste
+final aparecem na \cref{tab:m2_etapas}. Por isso, sua NLPD de validação
+(0,054) não é a mesma registrada durante a busca.
+
+\paragraph{Reconstrução.}
+O RMSE aumenta de 0,407 na validação para 0,919 na calibração e fica em
+0,759 no teste; a NLPD passa de 0,054 para 0,387 e 0,197,
+respectivamente. São diferenças entre blocos, não uma demonstração de
+sua causa. No teste, o MAE é 0,205 e o RMSE é 0,759: os erros maiores
+pesam mais no RMSE.
+
+Nos 16\,305 dias escondidos do teste, distribuídos em 197 estações, a
+mediana do RMSE por estação é 0,277. A estação
+\texttt{USGS-11238270} responde por 66,7\% da soma dos erros quadráticos
+nesses dias. Portanto, o RMSE agregado é fortemente influenciado por
+essa estação e não descreve, sozinho, o comportamento típico por estação.
+Nos 15\,840 dias \emph{Approved}, o RMSE é 0,769; nos 465
+\emph{Provisional}, é 0,277. Essa comparação é descritiva e os grupos
+têm tamanhos diferentes.
+
+O fator conformal da reconstrução é 2,610. A cobertura após a calibração
+é 95,01\% no próprio bloco de calibração e 96,19\% no teste; o IS no
+teste é 3,950. A NLPD corresponde à distribuição preditiva original,
+não a uma densidade recalibrada. Cobertura e IS da validação são
+retrospectivos: utilizam o fator obtido posteriormente na calibração e
+não foram usados na seleção.
+
+\paragraph{Detecção.}
+As AUCs são 0,512 na validação, 0,366 na calibração e 0,360 no teste.
+A última indica ordenação inferior à aleatória em relação aos rótulos
+disponíveis, sem demonstrar que todas as anomalias reais deixaram de ser
+detectadas. Na validação e na calibração, nenhum dia rotulado ultrapassou
+o limiar obtido na calibração.
+
+Com limiar 609,415, o teste tem 1\,073 alertas em 148\,467 dias visíveis,
+com seis acertos entre 552 dias rotulados: precisão de 0,56\% e revocação
+de 1,09\%. Os seis acertos são dias com qualificador \texttt{FLOOD},
+de 20 a 22 de agosto de 2023, nas estações \texttt{USGS-10257500} e
+\texttt{USGS-10257501}. Entre os dias visíveis com qualificador de gelo
+(389), equipamento (142) ou manutenção (1), nenhum gerou alerta.
+Esses grupos podem incluir qualificadores simultâneos; não são categorias
+necessariamente exclusivas.
+
+Houve alertas em 68 estações, e as cinco com mais alertas concentraram
+54,7\% deles. O limiar é comum às estações, de modo que a distribuição
+dos alertas também importa para interpretar a taxa agregada. O
+experimento com picos sintéticos permanece pendente; os resultados de
+picos do Modelo~3 não são uma comparação pareada com o Modelo~2.
+
+\paragraph{Previsão.}
+No teste, os RMSEs para $h=1,7,30$ são, respectivamente, 0,793,
+0,907 e 1,005. Eles ficam acima dos da persistência no agregado
+(0,288, 0,571 e 0,939), mas abaixo dos da climatologia (1,082, 1,098 e
+1,065). A diferença em relação à persistência diminui com o horizonte.
+
+Por estação, o modelo vence a persistência em RMSE em 11, 86 e 159 das
+197 estações avaliadas, para $h=1,7,30$, respectivamente. No horizonte
+30, apesar da derrota no RMSE agregado, o MAE do modelo é 0,561 contra
+0,574 da persistência. As duas agregações mostram aspectos diferentes:
+uma conta estações, enquanto a outra reúne erros dos alvos avaliados.
+
+Os fatores conformais para $h=1,7,30$ são 2,904, 1,706 e 1,231. Após
+a calibração, as coberturas no teste ficam entre 95,33\% e 96,55\% e os
+IS entre 4,177 e 5,579. Como na reconstrução, os intervalos da validação
+usam retrospectivamente fatores da calibração.
+
+\paragraph{Síntese.}
+A configuração selecionada tem melhor NLPD de busca, mas a comparação
+envolve apenas duas candidatas. No teste, a cobertura conformal da
+reconstrução e da previsão fica próxima ou acima de 95\%; isso não
+implica bom desempenho na detecção de rótulos. A previsão perde para a
+persistência no RMSE agregado dos três horizontes, embora em $h=30$
+vença em grande parte das estações. A diferença entre o uso de histórico
+causal neste modelo e de janelas centradas no Modelo~3 limita a
+interpretação de comparações diretas de reconstrução.
+
+% =====================================================================
+\FloatBarrier
+\subsection{Modelo 3: Bayesian GPLVM}\label{sec:res_modelo3}
+% =====================================================================
+
+% As duas tabelas largas vêm logo no início da subseção, para o LaTeX
+% conseguir colocá-las no topo da página seguinte.
+\begin{table*}[t]
+\caption{Modelo~3 sem (S) e com (C) otimização Bayesiana: reconstrução e
+detecção em cada bloco (escala $y$). $\dagger$: fixado pela própria
+calibração. Acertos: alertas em dias rotulados; quando são 0, a precisão e
+a revocação também são 0. Picos sintéticos: só no teste, em metade das
+janelas sem rótulo e sem dia faltante (2\,000 janelas sem otimização; só
+223 com $W=30$).}
+\label{tab:m3_recdet}
+\centering
+\small
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{2}{c}{Validação} & \multicolumn{2}{c}{Calibração} & \multicolumn{2}{c}{Teste} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+ & S & C & S & C & S & C \\
+\midrule
+\multicolumn{7}{l}{\emph{Reconstrução (dias escondidos: 16\,993 / 11\,342 / 16\,305)}} \\
+RMSE                              & 0,277 & 0,308 & 0,781 & 0,790 & 0,642 & 0,651 \\
+\quad \emph{Approved} (15\,840 dias) & -- & -- & -- & -- & 0,651 & 0,660 \\
+\quad \emph{Provisional} (465 dias)  & -- & -- & -- & -- & 0,140 & 0,140 \\
+\quad mediana por estação         & -- & -- & -- & -- & 0,152 & 0,158 \\
+MAE                               & 0,101 & 0,108 & 0,143 & 0,152 & 0,134 & 0,142 \\
+NLPD                              & $-$0,536 & $-$0,643 & $-$0,406 & $-$0,505 & $-$0,436 & $-$0,540 \\
+\quad \emph{Approved}             & -- & -- & -- & -- & $-$0,429 & $-$0,534 \\
+\quad \emph{Provisional}          & -- & -- & -- & -- & $-$0,652 & $-$0,767 \\
+Cobertura 95\%, crua              & 94,4\% & 92,3\% & 93,4\% & 91,1\% & 93,7\% & 91,6\% \\
+Cobertura 95\%, conformal         & 96,0\% & 96,3\% & 95,0\%$^\dagger$ & 95,0\%$^\dagger$ & 95,3\% & 95,6\% \\
+\emph{Interval score}             & 1,63 & 1,87 & 2,96 & 3,12 & 2,61 & 2,81 \\
+Fator conformal                   & -- & -- & 1,26 & 1,66 & -- & -- \\
+\midrule
+\multicolumn{7}{l}{\emph{Detecção pelo escore da janela, previsto no protocolo (rotulados: 525 / 417 / 552)}} \\
+AUC                               & 0,491 & 0,491 & 0,428 & 0,390 & 0,405 & 0,428 \\
+Alertas                           & 693 & 517 & 1\,026$^\dagger$ & 1\,023$^\dagger$ & 1\,272 & 983 \\
+Acertos                           & 0 & 0 & 0 & 0 & 0 & 0 \\
+\multicolumn{7}{l}{\emph{Detecção pelo escore do dia, adaptação nossa}} \\
+AUC                               & 0,515 & 0,516 & 0,459 & 0,428 & 0,450 & 0,468 \\
+Alertas                           & 838 & 860 & 1\,033$^\dagger$ & 1\,033$^\dagger$ & 1\,332 & 1\,383 \\
+Acertos                           & 0 & 0 & 0 & 0 & 6 & 8 \\
+Precisão                          & 0\% & 0\% & 0\% & 0\% & 0,45\% & 0,58\% \\
+Revocação                         & 0\% & 0\% & 0\% & 0\% & 1,1\% & 1,4\% \\
+\multicolumn{7}{l}{\emph{Picos sintéticos no teste (AUC)}} \\
+Pico de $+3$, escore da janela    & -- & -- & -- & -- & 0,862 & 0,673 \\
+Pico de $+3$, escore do dia       & -- & -- & -- & -- & 0,997 & 0,991 \\
+Pico de $+5$, escore da janela    & -- & -- & -- & -- & 0,885 & 0,703 \\
+Pico de $+5$, escore do dia       & -- & -- & -- & -- & 0,997 & 0,991 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[t]
+\caption{Modelo~3 sem (S) e com (C) otimização Bayesiana: previsão em cada
+bloco e horizonte (escala $y$). Origens a cada 30 dias. $\dagger$: fixado
+pela própria calibração. Os valores da persistência e da climatologia
+estão na \cref{tab:comp_fc}. ``Vence a persistência'': estações (de 197)
+em que o RMSE do modelo no teste é menor que o da persistência.}
+\label{tab:m3_prev}
+\centering
+\small
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{2}{c}{Validação} & \multicolumn{2}{c}{Calibração} & \multicolumn{2}{c}{Teste} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+ & S & C & S & C & S & C \\
+\midrule
+\multicolumn{7}{l}{\emph{RMSE}} \\
+$h=1$   & 0,385 & 0,449 & 0,854 & 0,867 & 0,732 & 0,754 \\
+$h=7$   & 0,531 & 0,548 & 0,949 & 0,946 & 0,881 & 0,869 \\
+$h=30$  & 0,845 & 0,853 & 1,138 & 1,150 & 0,975 & 0,978 \\
+\multicolumn{7}{l}{\emph{MAE}} \\
+$h=1$   & 0,151 & 0,174 & 0,201 & 0,213 & 0,191 & 0,209 \\
+$h=7$   & 0,275 & 0,278 & 0,364 & 0,361 & 0,322 & 0,323 \\
+$h=30$  & 0,563 & 0,550 & 0,652 & 0,634 & 0,560 & 0,548 \\
+\multicolumn{7}{l}{\emph{Cobertura 95\%, crua}} \\
+$h=1$   & 91,5\% & 87,1\% & 90,2\% & 86,3\% & 90,2\% & 86,0\% \\
+$h=7$   & 78,0\% & 72,5\% & 73,0\% & 68,8\% & 76,8\% & 71,9\% \\
+$h=30$  & 91,6\% & 89,8\% & 90,5\% & 88,1\% & 93,1\% & 91,0\% \\
+\multicolumn{7}{l}{\emph{Cobertura 95\%, conformal}} \\
+$h=1$   & 96,3\% & 95,2\% & 95,0\%$^\dagger$ & 95,0\%$^\dagger$ & 95,3\% & 94,9\% \\
+$h=7$   & 97,2\% & 97,0\% & 95,0\%$^\dagger$ & 95,0\%$^\dagger$ & 96,4\% & 96,4\% \\
+$h=30$  & 94,9\% & 95,0\% & 95,0\%$^\dagger$ & 95,0\%$^\dagger$ & 96,0\% & 96,4\% \\
+\multicolumn{7}{l}{\emph{Fator conformal}} \\
+$h=1$   & -- & -- & 1,78 & 2,38 & -- & -- \\
+$h=7$   & -- & -- & 3,56 & 4,45 & -- & -- \\
+$h=30$  & -- & -- & 1,25 & 1,42 & -- & -- \\
+\multicolumn{7}{l}{\emph{Interval score}} \\
+$h=1$   & 2,42 & 3,07 & 4,03 & 4,27 & 3,46 & 3,89 \\
+$h=7$   & 3,50 & 3,67 & 4,82 & 4,93 & 4,76 & 4,67 \\
+$h=30$  & 5,16 & 5,37 & 5,79 & 5,90 & 5,29 & 5,36 \\
+\multicolumn{7}{l}{\emph{Vence a persistência (de 197 estações)}} \\
+$h=1$   & -- & -- & -- & -- & 14 & 5 \\
+$h=7$   & -- & -- & -- & -- & 92 & 99 \\
+$h=30$  & -- & -- & -- & -- & 165 & 165 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\paragraph{Configurações comparadas.}
+Reportamos duas configurações do Modelo~3, treinadas com o mesmo código,
+os mesmos dados e as mesmas regras (\cref{tab:m3_config}):
+\begin{itemize}\setlength{\itemsep}{0pt}
+  \item \textbf{sem otimização Bayesiana} (S): hiperparâmetros fixados
+  por escolha, sem busca; serve de referência para medir o efeito da
+  otimização;
+  \item \textbf{com otimização Bayesiana} (C): hiperparâmetros escolhidos
+  pela busca da \cref{sec:m3}; é o resultado principal, usado na
+  comparação com os outros modelos.
+\end{itemize}
+As Tabelas \ref{tab:m3_recdet} e \ref{tab:m3_prev} põem as duas lado a
+lado, em cada bloco. A detecção aparece com os dois escores da
+\cref{sec:m3}: o \textbf{escore da janela}, previsto no protocolo, que
+marca a janela inteira; e o \textbf{escore do dia}, adaptação nossa, que dá
+um escore por dia, como nos Modelos~1 e~2.
+
+\begin{table}[t]
+\caption{Hiperparâmetros das duas configurações do Modelo~3.}
+\label{tab:m3_config}
+\centering
+\small
+\begin{tabular}{lcc}
+\toprule
+ & Sem otimização & Com otimização \\
+\midrule
+Dimensão latente $Q$       & 3  & 5   \\
+Pontos de indução $M$      & 96 & 128 \\
+Janela $W$ (dias)          & 14 & 30  \\
+Graus de liberdade $\nu$   & 5  & 3   \\
+Origem                     & escolha fixa & busca Bayesiana \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\caption{Busca Bayesiana do Modelo~3 na validação. Tentativas 1 a 4:
+pontos Sobol; 5 a 8: propostas pela aquisição qLogNEHVI. NLPD nos dias
+escondidos; IS: \emph{interval score} médio da previsão nos três
+horizontes. Em negrito, a escolhida.}
+\label{tab:modelo3_busca}
+\centering
+\small
+\begin{tabular}{cccccrr}
+\toprule
+\# & $Q$ & $M$ & $W$ & $\nu$ & NLPD & IS \\
+\midrule
+1 & 5 & 32  & 30 & 10 & $-$0,367 & 4,68 \\
+2 & 3 & 128 & 7  & 10 & $-$0,199 & 3,68 \\
+3 & 3 & 64  & 30 & 5  & $-$0,340 & 5,07 \\
+4 & 5 & 64  & 14 & 20 & $-$0,314 & 4,08 \\
+5 & 5 & 32  & 7  & 5  & $-$0,255 & 3,83 \\
+\textbf{6} & \textbf{5} & \textbf{128} & \textbf{30} & \textbf{3} & $\mathbf{-0{,}609}$ & \textbf{4,97} \\
+7 & 5 & 128 & 7  & 20 & $-$0,142 & 3,60 \\
+8 & 2 & 128 & 30 & 3  & $-$0,205 & 5,43 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Busca Bayesiana.}
+A \cref{tab:modelo3_busca} mostra as oito configurações testadas, de 108
+candidatas. A janela de 30 dias dá a menor NLPD da validação, e a de
+7 dias, o menor \emph{interval score} da previsão: os dois objetivos puxam
+em sentidos opostos. Pela regra declarada antes de rodar
+(\cref{eq:regra_escolha}), venceu a tentativa~6, com NLPD de $-0{,}609$,
+bem à frente da segunda melhor ($-0{,}367$). Nenhuma outra ficou a menos
+de 2\% dela, e por isso o desempate pela previsão não chegou a ser usado.
+As tentativas usam 1\,500 passos de ajuste; o modelo final, reajustado com
+3\,000 passos, chega a NLPD de $-0{,}643$ na validação.
+
+\paragraph{Reconstrução.}
+A otimização Bayesiana melhora a NLPD nos três blocos, sempre em cerca de
+0,10: $-0{,}643$ contra $-0{,}536$ na validação, $-0{,}505$ contra
+$-0{,}406$ na calibração e $-0{,}540$ contra $-0{,}436$ no teste
+(\cref{tab:m3_recdet}). Como o ganho se mantém fora da validação, ele não
+é um sobreajuste ao bloco usado na busca. O ganho vem da forma da
+distribuição preditiva, e não da média: com otimização, RMSE e MAE ficam
+um pouco maiores nos três blocos. Com $\nu = 3$, as caudas são mais
+pesadas, e um erro grande custa menos em $-\log p$. Os intervalos crus com
+otimização são estreitos demais (91\% a 92\% de cobertura, contra 93\% a
+94\% sem otimização); depois do fator conformal (1,66 contra 1,26), as
+duas configurações ficam entre 95\% e 96,3\%.
+
+O RMSE da calibração (0,79) e do teste (0,65) é bem maior que o da
+validação (0,28), porque esses blocos trazem estações que saem da faixa
+vista no treino. Um exemplo é \texttt{USGS-11238270}, com $y$ até 21,5 na
+calibração e 21,2 no teste, contra no máximo 13,7 no treino. No teste,
+8 estações têm $|y| > 6$ e dominam o RMSE agregado; por estação, a mediana
+do RMSE é 0,158 com otimização e 0,152 sem. Os 465 dias \emph{Provisional}
+do teste são reconstruídos com RMSE de 0,140, contra 0,660 nos
+\emph{Approved}. São poucos dias (3\% dos escondidos), mas não há sinal de
+que os dados ainda não revisados sejam mais difíceis de reconstruir.
+
+\paragraph{Detecção.}
+Nenhuma das duas configurações separa os dias rotulados dos demais, com
+nenhum dos dois escores: a AUC fica entre 0,39 e 0,52 em todos os blocos.
+A diferença entre as configurações muda de sinal conforme o bloco, o que
+indica que a busca, guiada pela reconstrução, não alterou a detecção. O
+escore da janela não acerta nenhum dia rotulado. O escore do dia só acerta
+no teste, e só em dias de cheia (\texttt{FLOOD}): com otimização, os 8
+acertos são os quatro primeiros dias da cheia causada pela tempestade
+tropical Hilary (agosto de 2023), em duas séries vizinhas
+(\texttt{USGS-10257500} e \texttt{USGS-10257501}); sem otimização, são os
+três primeiros dias, nas mesmas duas séries. Nenhum dia de gelo ou de
+equipamento gera alerta. A causa é o tipo de rótulo, e não a configuração
+(\cref{sec:dados_rotulos}):
+\begin{itemize}\setlength{\itemsep}{0pt}
+  \item 70\% dos rótulos do teste (389 de 552) são de gelo, e 94\%
+  também trazem \texttt{ESTIMATED}: o USGS substituiu o valor medido por
+  uma estimativa;
+  \item esses trechos são longos: 78\% dos dias rotulados do teste estão em sequências de 7 dias ou mais;
+  \item um valor estimado varia de forma regular e combina com os
+  vizinhos; o modelo o reconstrói tão bem quanto um dia normal, e por
+  isso os dias rotulados recebem escore baixo.
+\end{itemize}
+Quando a anomalia é um dia fora do padrão, o escore do dia a encontra:
+picos de $+3$ inseridos num único dia têm AUC de 0,99 nas duas
+configurações. Pelo escore da janela, a AUC cai para 0,67 com otimização,
+contra 0,86 sem, porque um dia alterado pesa $1/30$ do escore numa janela
+de 30 dias e $1/14$ numa de 14. O limiar único também concentra os
+alertas nas poucas estações cujo teste sai da faixa do treino: com
+otimização, pelo escore da janela, só 13 estações recebem algum alerta, e
+72\% dos alertas caem em 5 delas; pelo escore do dia, são 91 estações, e
+44\% dos alertas nas 5 com mais alertas. Esses números confirmam a escolha da \cref{sec:m3}: o escore do dia, que
+representa o Modelo~3 na comparação da detecção.
+
+\paragraph{Previsão.}
+O comportamento muda entre os blocos (\cref{tab:m3_prev}; persistência na
+\cref{tab:comp_fc}). Na validação, as duas configurações vencem a
+persistência em $h=7$ (RMSE de 0,531 e 0,548, contra 0,596) e em $h=30$
+(0,845 e 0,853, contra 0,967), e perdem em $h=1$ (0,385 e 0,449, contra
+0,344). Na calibração e no teste, perdem nos três horizontes; no teste, a
+diferença em $h=30$ é pequena (0,975 e 0,978, contra 0,939). A causa são
+os mesmos valores fora da faixa do treino que pesam na reconstrução: a
+persistência repete o último valor e acompanha qualquer nível, enquanto o
+modelo reconstrói a janela a partir do que aprendeu no treino. Por
+estação, o quadro é outro: no teste, o modelo vence a persistência em
+$h=30$ em 165 de 197 estações, nas duas configurações. A derrota no
+agregado vem, portanto, de poucas estações com erros grandes. Em MAE, que
+pesa menos esses erros, o modelo com otimização vence a persistência em
+$h=30$ na validação (0,550 contra 0,589) e no teste (0,548 contra 0,574),
+mas não na calibração (0,634 contra 0,623).
+
+Entre as configurações, a com otimização é pior em $h=1$ nos três blocos
+(RMSE de 0,449 contra 0,385 na validação; 5 contra 14 estações que vencem
+a persistência no teste) e um pouco melhor em $h=7$ na calibração e no
+teste (99 contra 92 estações). Com $W=30$, a janela ancorada resume 30 dias
+num código de 5 números e perde mais o nível dos últimos dias do que com
+$W=14$, e esse nível é justamente o que a persistência repete. Os
+intervalos crus da previsão são estreitos demais, sobretudo em $h=7$
+(69\% a 78\% de cobertura, com fatores conformais de 3,56 e 4,45). Depois
+do fator de cada horizonte, a cobertura fica entre 94,9\% e 97,2\% na
+validação e no teste.
+
+\paragraph{Síntese.}
+A otimização Bayesiana melhorou o critério que ela otimizava, a NLPD da
+reconstrução, de forma estável nos três blocos. Ela não mudou a detecção e
+piorou um pouco a previsão de curto prazo, que entrava só como desempate.
+A busca mostra o conflito: $W=30$ favorece a reconstrução, e janelas
+menores favorecem a previsão (\cref{tab:modelo3_busca}). Esse conflito é o
+principal limite de usar um único conjunto de hiperparâmetros para as três
+tarefas.
+
+% =====================================================================
+\FloatBarrier
+\subsection{Comparação entre os modelos}\label{sec:res_comparacao}
+% =====================================================================
+
+\begin{table*}[t]
+\caption{Previsão em cada bloco e horizonte (escala $y$), com as linhas de
+base. Intervalos com o fator conformal de cada horizonte, vindo da
+calibração. ``Vence a persistência'': estações (de 197) em que o RMSE no
+teste é menor que o da persistência. GPLVM: Bayesian GPLVM com
+otimização.}
+\label{tab:comp_fc}
+\centering
+\small
+\begin{tabular}{lccccccccc}
+\toprule
+ & \multicolumn{3}{c}{Validação} & \multicolumn{3}{c}{Calibração} & \multicolumn{3}{c}{Teste} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(lr){8-10}
+Modelo & $h=1$ & $h=7$ & $h=30$ & $h=1$ & $h=7$ & $h=30$ & $h=1$ & $h=7$ & $h=30$ \\
+\midrule
+\multicolumn{10}{l}{\emph{RMSE}} \\
+Persistência    & 0,344 & 0,596 & 0,967 & 0,349 & 0,597 & 0,987 & 0,288 & 0,571 & 0,939 \\
+Climatologia    & 0,839 & 0,835 & 0,895 & 1,239 & 1,224 & 1,243 & 1,082 & 1,098 & 1,065 \\
+GP Student-$t$  & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+RGP-$t$         & 0,441 & 0,560 & 0,846
+                & 0,933 & 0,986 & 1,154 & 0,793 & 0,907 & 1,005 \\
+GPLVM           & 0,449 & 0,548 & 0,853 & 0,867 & 0,946 & 1,150 & 0,754 & 0,869 & 0,978 \\
+\midrule
+\multicolumn{10}{l}{\emph{MAE}} \\
+Persistência    & 0,114 & 0,292 & 0,589 & 0,121 & 0,308 & 0,623 & 0,111 & 0,291 & 0,574 \\
+Climatologia    & 0,591 & 0,579 & 0,617 & 0,707 & 0,713 & 0,706 & 0,611 & 0,604 & 0,603 \\
+GP Student-$t$  & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+RGP-$t$         & 0,172 & 0,307 & 0,558
+                & 0,245 & 0,402 & 0,630 & 0,215 & 0,354 & 0,561 \\
+GPLVM           & 0,174 & 0,278 & 0,550 & 0,213 & 0,361 & 0,634 & 0,209 & 0,323 & 0,548 \\
+\midrule
+\multicolumn{10}{l}{\emph{Cobertura 95\% (\%)}} \\
+Persistência    & 95,0 & 95,2 & 94,5 & 95,0$^\dagger$ & 95,0$^\dagger$ & 95,0$^\dagger$ & 95,4 & 95,8 & 96,3 \\
+Climatologia    & 96,8 & 96,8 & 95,6 & 95,0$^\dagger$ & 95,0$^\dagger$ & 95,0$^\dagger$ & 96,0 & 96,3 & 96,2 \\
+GP Student-$t$  & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+RGP-$t$         & 97,2 & 97,5 & 94,8
+                & 95,0$^\dagger$ & 95,0$^\dagger$ & 95,0$^\dagger$
+                & 96,6 & 96,6 & 95,3 \\
+GPLVM           & 95,2 & 97,0 & 95,0 & 95,0$^\dagger$ & 95,0$^\dagger$ & 95,0$^\dagger$ & 94,9 & 96,4 & 96,4 \\
+\midrule
+\multicolumn{10}{l}{\emph{Interval score}} \\
+Persistência    & 1,98 & 3,77 & 5,87 & 2,07 & 3,62 & 5,41 & 1,61 & 3,58 & 5,32 \\
+Climatologia    & 4,50 & 4,57 & 4,88 & 5,98 & 5,89 & 6,05 & 5,68 & 5,74 & 5,68 \\
+GP Student-$t$  & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+RGP-$t$         & 2,98 & 3,66 & 5,24
+                & 4,89 & 5,27 & 5,92 & 4,18 & 5,00 & 5,58 \\
+GPLVM           & 3,07 & 3,67 & 5,37 & 4,27 & 4,93 & 5,90 & 3,89 & 4,67 & 5,36 \\
+\midrule
+\multicolumn{10}{l}{\emph{Vence a persistência (teste, de 197 estações)}} \\
+Climatologia    & \multicolumn{6}{c}{} & 2 & 28 & 122 \\
+GP Student-$t$  & \multicolumn{6}{c}{} & -- & -- & -- \\
+RGP-$t$         & \multicolumn{6}{c}{} & 11 & 86 & 159 \\
+GPLVM           & \multicolumn{6}{c}{} & 5 & 99 & 165 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Esta subseção põe os três modelos lado a lado, em cada bloco, nas
+métricas que o protocolo pede. O Modelo~3 entra com a configuração
+otimizada; na detecção, aparece com os dois escores. A comparação só é
+justa se o método de busca, o orçamento e o critério de cada modelo forem
+declarados (\cref{tab:comp_hiper}).
+Na reconstrução, as métricas usam os mesmos dias escondidos, mas a
+informação temporal disponível difere entre os Modelos~2 e~3, como
+discutido na \cref{sec:dados_tarefas}. Para o Modelo~2, cobertura e IS
+da validação usam retrospectivamente os fatores da calibração. A
+comparação de picos permanece pendente de definição dos casos comuns.
+
+\begin{table}[t]
+\caption{Escolha dos hiperparâmetros de cada modelo, sempre na validação.
+Candidatas: configurações possíveis na grade; testadas: configurações de
+fato treinadas e avaliadas. Critério do Modelo~3: menor NLPD, com
+configurações a menos de 2\% dela decididas pelo \emph{interval score} da
+previsão (\cref{eq:regra_escolha}).}
+\label{tab:comp_hiper}
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lp{2.6cm}cc}
+\toprule
+Modelo & Método & Candidatas & Testadas \\
+\midrule
+GP Student-$t$ & -- & -- & -- \\
+RGP-$t$        & grade & 2 & 2 \\
+GPLVM          & otimização Bayesiana (qLogNEHVI) & 108 & 8 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\caption{Reconstrução dos dias escondidos em cada bloco (escala $y$).
+Cobertura com o fator conformal. GPLVM: Bayesian GPLVM com otimização.}
+\label{tab:comp_recon}
+\centering
+\footnotesize
+\begin{tabular}{lccccc}
+\toprule
+Modelo & RMSE & MAE & NLPD & Cob. & IS \\
+\midrule
+\multicolumn{6}{l}{\emph{Validação (16\,993 dias)}} \\
+GP Student-$t$ & -- & -- & -- & -- & -- \\
+RGP-$t$        & 0,407 & 0,161 & 0,054 & 96,9\% & 2,73 \\
+GPLVM          & 0,308 & 0,108 & $-$0,643 & 96,3\% & 1,87 \\
+\midrule
+\multicolumn{6}{l}{\emph{Calibração (11\,342 dias)}} \\
+GP Student-$t$ & -- & -- & -- & -- & -- \\
+RGP-$t$        & 0,919 & 0,241 & 0,387 & 95,0\%$^\dagger$ & 4,69 \\
+GPLVM          & 0,790 & 0,152 & $-$0,505 & 95,0\%$^\dagger$ & 3,12 \\
+\midrule
+\multicolumn{6}{l}{\emph{Teste (16\,305 dias)}} \\
+GP Student-$t$ & -- & -- & -- & -- & -- \\
+RGP-$t$        & 0,759 & 0,205 & 0,197 & 96,2\% & 3,95 \\
+GPLVM          & 0,651 & 0,142 & $-$0,540 & 95,6\% & 2,81 \\
+\midrule
+\multicolumn{6}{l}{\emph{Teste, só Approved (15\,840 dias)}} \\
+GP Student-$t$ & -- & & -- & -- & \\
+RGP-$t$        & 0,769 & & 0,204 & 96,1\% & \\
+GPLVM          & 0,660 & & $-$0,534 & 95,5\% & \\
+\midrule
+\multicolumn{6}{l}{\emph{Teste, só Provisional (465 dias)}} \\
+GP Student-$t$ & -- & & -- & -- & \\
+RGP-$t$        & 0,277 & & $-$0,049 & 97,6\% & \\
+GPLVM          & 0,140 & & $-$0,767 & 98,5\% & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\caption{Detecção em cada bloco, contra os rótulos do USGS, com o limiar
+da calibração. Prec.: precisão; Rev.: revocação. No último bloco, picos
+sintéticos de $+3$ inseridos num dia do teste (só a AUC).}
+\label{tab:comp_det}
+\centering
+\footnotesize
+\begin{tabular}{lcccc}
+\toprule
+Modelo & AUC & Prec. & Rev. & Acertos \\
+\midrule
+\multicolumn{5}{l}{\emph{Validação (525 dias rotulados)}} \\
+GP Student-$t$   & -- & -- & -- & -- \\
+RGP-$t$          & 0,512 & 0\% & 0\% & 0 \\
+GPLVM, janela    & 0,491 & 0\% & 0\% & 0 \\
+GPLVM, dia       & 0,516 & 0\% & 0\% & 0 \\
+\midrule
+\multicolumn{5}{l}{\emph{Calibração (417 dias rotulados)}} \\
+GP Student-$t$   & -- & -- & -- & -- \\
+RGP-$t$          & 0,366 & 0\% & 0\% & 0 \\
+GPLVM, janela    & 0,390 & 0\% & 0\% & 0 \\
+GPLVM, dia       & 0,428 & 0\% & 0\% & 0 \\
+\midrule
+\multicolumn{5}{l}{\emph{Teste (552 dias rotulados)}} \\
+GP Student-$t$   & -- & -- & -- & -- \\
+RGP-$t$          & 0,360 & 0,56\% & 1,09\% & 6 \\
+GPLVM, janela    & 0,428 & 0\% & 0\% & 0 \\
+GPLVM, dia       & 0,468 & 0,58\% & 1,4\% & 8 \\
+\midrule
+\multicolumn{5}{l}{\emph{Picos sintéticos de $+3$ no teste}} \\
+GP Student-$t$   & -- & & & \\
+RGP-$t$          & -- & & & \\
+GPLVM, janela    & 0,673 & & & \\
+GPLVM, dia       & 0,991 & & & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Reconstrução.}
+% Comparar NLPD e cobertura dos três em cada bloco; dizer se a ordem da
+% validação se mantém no teste; comentar Approved x Provisional.
+Nos três blocos, a cobertura conformal do Modelo~3 fica entre 95,0\% e
+96,3\% (\cref{tab:comp_recon}).
+
+\paragraph{Detecção.}
+% Comparar a AUC dos três contra os rótulos e contra os picos sintéticos.
+Contra os rótulos do USGS, a AUC do Modelo~3 fica abaixo de 0,52 em todos
+os blocos, com os dois escores; contra picos sintéticos, chega a 0,99 pelo
+escore do dia (\cref{tab:comp_det}).
+
+\paragraph{Previsão.}
+% Comparar com a persistência e a climatologia, por horizonte e por estação.
+O Modelo~3 vence a climatologia em RMSE em todos os blocos e horizontes,
+mas perde para a persistência no agregado da calibração e do teste. Por
+estação, no teste, vence a persistência em $h=30$ em 165 de 197 estações,
+contra 122 da climatologia (\cref{tab:comp_fc}).
+
+\FloatBarrier

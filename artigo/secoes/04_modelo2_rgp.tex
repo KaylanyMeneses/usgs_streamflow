@@ -1,0 +1,136 @@
+\subsection{Modelo 2: GP recorrente robusto (RGP-$t$)}
+\label{sec:m2}
+
+O Modelo~2 adapta a ideia de estados latentes recorrentes com processos
+gaussianos \citep{mattos2016,mattos2019} à série de vazão. Em vez de
+ajustar um modelo por estação, ele compartilha uma dinâmica e uma emissão
+entre as 200 estações. Cada estação tem sua própria sequência de estados;
+os parâmetros dos GPs e da rede de inferência são comuns.
+
+\paragraph{Entradas e estados.}
+Para a estação $s$ e o dia $t$, $y_{s,t}$ é a vazão transformada e
+padronizada da \cref{eq:transf}, e $m_{s,t}$ indica se o valor está
+visível. Um valor escondido ou ausente é substituído por zero na entrada
+da rede, acompanhado de $m_{s,t}=0$; esse zero não é tratado como uma
+observação na verossimilhança. Os dois canais sazonais são
+\begin{equation}
+  \mathbf{c}_t =
+  \left(\sin\frac{2\pi d_t}{365{,}25},
+        \cos\frac{2\pi d_t}{365{,}25}\right),
+\end{equation}
+em que $d_t$ é o dia do ano. A entrada da rede é a sequência de
+$(y_{s,t}m_{s,t},m_{s,t},\mathbf{c}_t)$. Na validação, calibração e
+teste, a sequência inclui o histórico anterior ao bloco, mas os valores
+escondidos continuam indisponíveis.
+
+\paragraph{Modelo gerador.}
+O estado escalar $x_{s,t}$ evolui a partir de $L$ estados anteriores e
+gera a observação por uma segunda função:
+\begin{align}
+  x_{s,t} &= f(x_{s,t-1},\ldots,x_{s,t-L},\mathbf{c}_t)
+              + \varepsilon^x_{s,t}, \\
+  y_{s,t} &= g(x_{s,t}) + \varepsilon^y_{s,t}.
+\end{align}
+Aqui, $\varepsilon^x_{s,t}\sim\N(0,\sigma_x^2)$ e
+$\varepsilon^y_{s,t}$ tem distribuição Student-$t$ com escala
+$\sigma_y$ e $\nu$ graus de liberdade; os $L$ estados iniciais têm
+priori normal padrão. O GP de transição $f$ tem média
+$m_f=x_{s,t-1}$, enquanto o GP de emissão $g$ tem média
+$m_g(x)=x$. Ambos usam kernels RBF com relevância automática. Assim, as
+expressões de média zero da \cref{sec:fund_esparso} são um caso
+particular, não as médias adotadas aqui.
+
+Cada GP é aproximado por variáveis de indução com posteriori
+variacional normal. O parâmetro $M$ indica o número de pontos da
+transição; a emissão usa $\lfloor M/2\rfloor$ pontos. Na configuração
+escolhida, são 32 pontos para a transição e 16 para a emissão. Os locais
+de indução são ajustados durante o treino.
+
+\paragraph{Inferência dos estados.}
+Uma GRU unidirecional percorre a sequência de entrada de cada estação.
+Uma camada linear transforma a saída da GRU em média e variância de
+\begin{equation}
+  q(x_{s,t})=\N(\mu_{s,t},v_{s,t}),
+\end{equation}
+com variância positiva. A rede lê somente até $t$ ao produzir os
+parâmetros de $q(x_{s,t})$; as amostras usadas na implementação são
+geradas a partir dessas marginais. A leitura direta das observações e da
+máscara pela GRU é uma adaptação desta implementação, não uma afirmação
+de reprodução literal dos modelos das referências.
+
+\paragraph{Ruído Student-$t$ e objetivo.}
+Como na \cref{eq:t_mistura}, o ruído de emissão pode ser escrito por uma
+precisão auxiliar:
+\begin{align}
+  \tau_{s,t} &\sim
+    \mathrm{Gama}\bigl(\tfrac{\nu}{2},\tfrac{\nu}{2}\bigr),\\
+  y_{s,t}\mid x_{s,t},g,\tau_{s,t}
+    &\sim\N\bigl(g(x_{s,t}),\sigma_y^2/\tau_{s,t}\bigr).
+\end{align}
+Para um estado amostrado, a implementação calcula a média e a variância
+da emissão e usa a posteriori gama de $\tau_{s,t}$, cuja taxa depende do
+erro quadrático esperado. No treino, o \gls{elbo} combina:
+\begin{itemize}\setlength{\itemsep}{0pt}
+  \item os termos das prioris dos estados iniciais e da dinâmica normal;
+  \item a entropia das aproximações normais dos estados;
+  \item a emissão e a divergência da precisão auxiliar, apenas nos dias
+  visíveis;
+  \item as divergências variacionais dos dois conjuntos de indução.
+\end{itemize}
+O valor esperado sobre os estados é estimado com uma amostra
+reparametrizada por passo. Os termos locais do lote de estações são
+reescalados para o total de estações, e as divergências dos GPs entram
+uma vez. O ajuste usa somente o bloco de treino: Adam, lotes de 16
+estações e taxa de aprendizado 0,01. Os detalhes da busca e do ajuste
+final estão na \cref{app:m2}.
+
+\paragraph{Reconstrução.}
+Para prever o dia $t$, a GRU processa o histórico e o modelo amostra os
+estados inferidos até $t-1$. Cada amostra passa pela transição com a
+sazonalidade de $t$ e, depois, pela emissão e pelo ruído Student-$t$.
+Assim, a previsão de um dia escondido não usa o valor desse dia nem
+observações posteriores. A média e os quantis de 2,5\% e 97,5\% das
+amostras dão a previsão e o intervalo bruto; o valor verdadeiro é usado
+somente para avaliação.
+
+A densidade usada na NLPD é calculada separadamente como média das
+densidades Student-$t$ nos valores de emissão amostrados. O fator
+conformal multiplica as semilarguras dos intervalos em torno da média,
+mas não altera essa densidade. O Modelo~3, por sua vez, utiliza dias dos
+dois lados na reconstrução; essa diferença de informação disponível deve
+ser considerada ao comparar os resultados.
+
+\paragraph{Detecção.}
+Para cada dia visível, a mesma previsão de um passo fornece amostras
+$g_{s,t}^{(j)}$ da emissão, antes do ruído da observação. O escore é
+\begin{align}
+  r_{s,t} &=
+    \frac{1}{J}\sum_{j=1}^{J}
+    \frac{(y_{s,t}-g_{s,t}^{(j)})^2}{\sigma_y^2},\\
+  e_{s,t} &= \frac{\nu+r_{s,t}}{\nu+1}.
+\end{align}
+Ele corresponde ao inverso da precisão esperada da mistura Student-$t$
+(\cref{eq:q_tau}): um erro quadrático esperado maior produz escore maior.
+O valor do dia é lido para calcular o escore, mas não para construir sua
+previsão de um passo. O limiar é o percentil 99 dos escores dos dias
+visíveis da calibração; os rótulos do USGS são usados para avaliar os
+alertas, não para ajustar o limiar.
+
+\paragraph{Previsão.}
+Em cada origem $o$, a sequência de entrada é truncada em $o$. O modelo
+amostra os últimos $L$ estados inferidos e propaga cada trajetória pela
+transição, usando os canais sazonais conhecidos dos dias futuros. Em cada
+passo, amostra-se a emissão e o ruído Student-$t$; os estados propagados,
+e não os valores futuros observados, alimentam o passo seguinte. Os
+horizontes são $h=1,7,30$, com origens a cada 30 dias. Como na
+reconstrução, média e quantis das amostras dão a previsão e o intervalo;
+a calibração conformal usa um fator por horizonte.
+
+\paragraph{Amostragem e limitações.}
+Na busca são usadas 100 amostras por previsão; nas saídas do ajuste final,
+200. A implementação amostra as marginais dos GPs em cada avaliação, sem
+preservar explicitamente toda a covariância conjunta de uma única função
+ao longo de uma trajetória. Trata-se de uma aproximação da propagação.
+Além disso, a Student-$t$ reduz o peso de resíduos grandes no termo de
+emissão, mas não garante, por si só, ausência de influência de uma
+observação atípica nos estados inferidos posteriormente.

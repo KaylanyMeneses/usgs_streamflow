@@ -1,0 +1,383 @@
+\section{Fundamentação}\label{sec:fundamentacao}
+
+Esta seção reúne as ferramentas comuns aos três modelos: o \gls{gp} como
+distribuição sobre funções (\cref{sec:fund_gp}); a verossimilhança
+Student-$t$, que dá robustez a valores atípicos (\cref{sec:fund_t}); a
+inferência variacional esparsa, que torna o \gls{gp} viável para centenas
+de milhares de observações (\cref{sec:fund_esparso}); as duas formas de
+representar a dependência temporal usadas nos Modelos~2 e~3
+(\cref{sec:fund_rgp,sec:fund_gplvm}); e as medidas de avaliação, de
+calibração dos intervalos e de detecção (\cref{sec:fund_aval}). Os dados e
+o protocolo comum aos três modelos são descritos na \cref{sec:dados}.
+
+% =========================================================================
+\subsection{Processos gaussianos}\label{sec:fund_gp}
+
+Um \gls{gp} é uma distribuição de probabilidade sobre funções
+\citep{rasmussen2006}. Escrevemos $f \sim \mathcal{GP}(m, k)$ quando, para
+qualquer conjunto finito de entradas $\bx_1, \dots, \bx_N$,
+\begin{equation}
+  \mathbf{f} = \big(f(\bx_1), \dots, f(\bx_N)\big)^{\top}
+  \sim \N(\mathbf{m}, K),
+  \label{eq:gp}
+\end{equation}
+em que $\bx_i \in \mathbb{R}^{Q}$ é a $i$-ésima entrada, com $Q$
+componentes; $\mathbf{f} \in \mathbb{R}^N$ reúne os valores da função
+nessas entradas; $m(\cdot)$ é a função média, e $\mathbf{m}$ o vetor com
+os seus valores, $m_i = m(\bx_i)$; $k(\cdot,\cdot)$ é a função de
+covariância, ou \emph{kernel}; e $K \in \mathbb{R}^{N \times N}$ é a
+matriz de covariância entre todos os pares de entradas,
+$K_{ij} = k(\bx_i, \bx_j)$.
+
+O kernel define quais funções são plausíveis: entradas próximas devem
+produzir saídas parecidas. Nos três modelos usamos o kernel \gls{rbf} com
+\gls{ard},
+\begin{equation}
+  k(\bx, \bx') = \sigma_f^2
+  \exp\!\Bigg(-\frac{1}{2}\sum_{q=1}^{Q}\frac{(x_q - x'_q)^2}{\ell_q^2}\Bigg),
+  \label{eq:rbf_ard}
+\end{equation}
+em que $x_q$ e $x'_q$ são as componentes $q$ de duas entradas
+$\bx$ e $\bx'$; $\sigma_f^2 > 0$ é a variância do sinal, que controla a
+amplitude das funções; e $\ell_q > 0$ é a escala de comprimento da
+dimensão $q$, que mede o quanto a entrada precisa variar nessa direção
+para a saída mudar. Uma dimensão com $\ell_q$ grande quase não altera a
+saída; assim, o próprio ajuste indica quais entradas são relevantes.
+
+As observações são o valor da função mais um ruído:
+\begin{equation}
+  y_n = f(\bx_n) + \varepsilon_n,
+  \qquad \varepsilon_n \sim \N(0, \sigma^2),
+  \label{eq:obs_gauss}
+\end{equation}
+em que $y_n$ é a $n$-ésima observação e $\varepsilon_n$ é o ruído, com
+variância $\sigma^2$. Com média nula ($m \equiv 0$), a distribuição
+preditiva em um ponto novo $\bx_\ast$ é normal, $\N(\mu_\ast, s_\ast^2)$,
+com
+\begin{equation}
+  \begin{split}
+    \mu_\ast &= \mathbf{k}_\ast^{\top}(K + \sigma^2 I)^{-1}\by, \\
+    s_\ast^2 &= k(\bx_\ast, \bx_\ast)
+               - \mathbf{k}_\ast^{\top}(K + \sigma^2 I)^{-1}\mathbf{k}_\ast,
+  \end{split}
+  \label{eq:gp_pred}
+\end{equation}
+em que $\by = (y_1, \dots, y_N)^{\top}$ são as observações de treino;
+$\mathbf{k}_\ast \in \mathbb{R}^N$ tem componentes
+$k(\bx_\ast, \bx_i)$; $I$ é a matriz identidade; $\mu_\ast$ é a média
+preditiva; e $s_\ast^2$ é a variância preditiva da função em $\bx_\ast$.
+Os hiperparâmetros $\boldsymbol{\theta} = (\sigma_f^2, \ell_1, \dots,
+\ell_Q, \sigma^2)$ são ajustados maximizando a log-verossimilhança marginal
+\begin{multline}
+  \log p(\by \mid \boldsymbol{\theta}) =
+  -\tfrac{1}{2}\,\by^{\top}(K + \sigma^2 I)^{-1}\by \\
+  -\tfrac{1}{2}\log\big|K + \sigma^2 I\big|
+  -\tfrac{N}{2}\log 2\pi,
+  \label{eq:gp_marg}
+\end{multline}
+em que $|\cdot|$ é o determinante. O primeiro termo mede o ajuste aos
+dados, o segundo penaliza a complexidade do modelo, e o terceiro é uma
+constante. Dois limites motivam o restante desta seção: o custo $O(N^3)$
+de inverter $K + \sigma^2 I$, inviável para séries diárias de 200
+estações, e a hipótese de ruído gaussiano em \cref{eq:obs_gauss}, sob a
+qual um único valor atípico desloca a média preditiva de toda a
+vizinhança.
+
+% =========================================================================
+\subsection{Verossimilhança Student-\texorpdfstring{$t$}{t}}\label{sec:fund_t}
+
+Para acomodar picos e erros de medição, troca-se o ruído gaussiano pela
+distribuição $t$ de Student, escrita como uma mistura de escalas
+\citep{mattos2017tese}:
+\begin{equation}
+  y_n \mid f_n, \tau_n \sim \N\!\big(f_n,\, \sigma^2/\tau_n\big),
+  \qquad
+  \tau_n \sim \mathrm{Gama}\!\big(\tfrac{\nu}{2}, \tfrac{\nu}{2}\big),
+  \label{eq:t_mistura}
+\end{equation}
+em que $f_n = f(\bx_n)$; $\tau_n > 0$ é a precisão própria da observação
+$n$, que multiplica a precisão base $1/\sigma^2$; $\nu > 0$ é o número de
+graus de liberdade; e $\mathrm{Gama}(a, b)$ denota a distribuição gama de
+forma $a$ e taxa $b$, cuja média é $a/b$ (aqui, igual a 1). Integrando
+$\tau_n$, obtém-se a densidade $t$ de Student:
+\begin{equation}
+  p(y_n \mid f_n) =
+  \frac{\Gamma\!\big(\frac{\nu+1}{2}\big)}
+       {\Gamma\!\big(\frac{\nu}{2}\big)\sqrt{\pi\nu\sigma^2}}
+  \left(1 + \frac{(y_n - f_n)^2}{\nu\,\sigma^2}\right)^{-\frac{\nu+1}{2}},
+  \label{eq:t_densidade}
+\end{equation}
+em que $\Gamma(\cdot)$ é a função gama. Quanto menor $\nu$, mais pesadas
+as caudas: um valor distante de $f_n$ recebe probabilidade maior do que
+sob a normal e, por isso, desloca menos o ajuste. Quando
+$\nu \to \infty$, \cref{eq:t_densidade} tende à normal de
+\cref{eq:obs_gauss}.
+
+Com uma aproximação variacional fatorada
+$q(\mathbf{f})\,q(\boldsymbol{\tau})$, o fator ótimo de cada precisão tem
+forma fechada:
+\begin{equation}
+  \begin{aligned}
+    q(\tau_n) &= \mathrm{Gama}(a_n, b_n),\\
+    a_n &= \frac{\nu + 1}{2}, \qquad
+    b_n = \frac{\nu}{2} + \frac{\E_{q}\big[(y_n - f_n)^2\big]}{2\sigma^2},
+  \end{aligned}
+  \label{eq:q_tau}
+\end{equation}
+em que $q(\cdot)$ denota uma distribuição aproximada da posteriori e
+$\E_q[(y_n - f_n)^2]$ é o erro quadrático esperado da observação $n$ sob
+$q(\mathbf{f})$. A média $\E_q[\tau_n] = a_n/b_n$ diminui quando esse erro
+cresce. Ela é, portanto, o peso da observação no ajuste, e o seu inverso
+serve como escore de anomalia: quanto maior $1/\E_q[\tau_n]$, mais atípica
+a observação para o modelo.
+
+% =========================================================================
+\subsection{Inferência variacional esparsa}\label{sec:fund_esparso}
+
+A aproximação esparsa resume o \gls{gp} em $M \ll N$ \emph{pontos de
+indução} \citep{titsias2009}. Sejam $Z = (\mathbf{z}_1, \dots,
+\mathbf{z}_M)$ entradas auxiliares, ajustadas junto com o modelo, e
+$\bu = f(Z) \in \mathbb{R}^M$ os valores da função nelas. A posteriori é
+aproximada por
+\begin{equation}
+  q(\mathbf{f}, \bu) = p(\mathbf{f} \mid \bu)\, q(\bu),
+  \qquad q(\bu) = \N(\boldsymbol{\mu}_u, S),
+  \label{eq:q_esparso}
+\end{equation}
+em que $p(\mathbf{f} \mid \bu)$ é a distribuição condicional dada pelo
+próprio \gls{gp}, e $\boldsymbol{\mu}_u \in \mathbb{R}^M$ e
+$S \in \mathbb{R}^{M \times M}$ são a média e a covariância variacionais,
+parâmetros livres.
+
+\noindent\textcolor{red!70!black}{\textbf{Nota para discussão:} As
+expressões seguintes usam média a priori nula. O Modelo 2 adota médias
+de persistência e identidade; esclarecer o caso geral ou indicar
+explicitamente essa hipótese na redação final.}
+
+Integrando $\bu$, cada $f_n$ fica com distribuição
+$q(f_n) = \N(\bar{\mu}_n, \bar{s}_n^2)$, em que
+\begin{equation}
+  \begin{split}
+    \bar{\mu}_n &= \mathbf{k}_n^{\top} K_{ZZ}^{-1} \boldsymbol{\mu}_u, \\
+    \bar{s}_n^2 &= k(\bx_n, \bx_n)
+      - \mathbf{k}_n^{\top} K_{ZZ}^{-1}\big(K_{ZZ} - S\big)K_{ZZ}^{-1}\mathbf{k}_n,
+  \end{split}
+  \label{eq:q_fn}
+\end{equation}
+com $K_{ZZ} \in \mathbb{R}^{M \times M}$ a covariância entre os pontos de
+indução, $(K_{ZZ})_{ij} = k(\mathbf{z}_i, \mathbf{z}_j)$, e
+$\mathbf{k}_n \in \mathbb{R}^M$ o vetor com componentes
+$k(\mathbf{z}_i, \bx_n)$. Os parâmetros são ajustados maximizando o
+\gls{elbo}:
+\begin{multline}
+  \log p(\by) \;\ge\; \mathcal{L} =
+  \sum_{n=1}^{N} \E_{q(f_n)}\!\big[\log p(y_n \mid f_n)\big] \\
+  - \KL\big[q(\bu) \,\|\, p(\bu)\big],
+  \label{eq:elbo_esparso}
+\end{multline}
+em que $p(\bu) = \N(\mathbf{0}, K_{ZZ})$ é a priori de $\bu$;
+$\E_{q(f_n)}[\cdot]$ é a esperança sob \cref{eq:q_fn}; e
+$\KL[q \,\|\, p] = \E_q[\log q - \log p] \ge 0$ é a \gls{kl}, que impede
+$q(\bu)$ de se afastar da priori sem evidência nos dados.
+
+O primeiro termo de \cref{eq:elbo_esparso} tem uma parcela por
+observação. Por isso, $\mathcal{L}$ pode ser estimado em lotes pequenos e
+otimizado por gradiente estocástico \citep{hensman2013}, com custo
+$O(M^3)$ por passo, independente de $N$. Esse termo aceita qualquer
+verossimilhança, inclusive \cref{eq:t_mistura}: quando a esperança não
+tem forma fechada, ela é aproximada por quadratura ou por Monte Carlo
+\citep{saul2016}. Os três modelos usam a implementação do GPyTorch
+\citep{gardner2018}. O número $M$ é um hiperparâmetro: mais pontos
+aproximam melhor o \gls{gp} completo, a um custo maior.
+
+% =========================================================================
+\subsection{Dependência temporal com estados recorrentes}\label{sec:fund_rgp}
+
+O \gls{rgp} \citep{mattos2016} representa a série por estados latentes
+que evoluem segundo um \gls{gp} aplicado aos próprios valores passados:
+\begin{equation}
+  \begin{split}
+    \mathbf{h}_t &= g\big(\mathbf{h}_{t-1}, \dots, \mathbf{h}_{t-L_h},\;
+                         \mathbf{v}_{t-1}, \dots, \mathbf{v}_{t-L_v}\big)
+                    + \boldsymbol{\varepsilon}^{h}_t, \\
+    y_t &= r(\mathbf{h}_t) + \varepsilon^{y}_t,
+  \end{split}
+  \label{eq:rgp}
+\end{equation}
+em que $t$ indexa o dia; $\mathbf{h}_t$ é o estado latente no dia $t$;
+$\mathbf{v}_t$ são entradas externas conhecidas (por exemplo, a
+sazonalidade); $L_h$ e $L_v$ são os números de defasagens usadas; $g$ e
+$r$ são funções com prioris de \gls{gp}, a primeira para a transição e a
+segunda para a observação; e $\boldsymbol{\varepsilon}^{h}_t$ e
+$\varepsilon^{y}_t$ são os ruídos do estado e da observação. A posteriori
+dos estados é aproximada de forma variacional; na versão estocástica, uma
+\gls{rnn} do tipo \gls{gru} lê a série e devolve $q(\mathbf{h}_t)$, o que
+permite treinar em lotes \citep{mattos2019}. Com a verossimilhança
+\cref{eq:t_mistura} para $\varepsilon^{y}_t$, obtém-se o RGP-$t$, robusto a
+valores atípicos \citep{mattos2017dgp}. O empilhamento de camadas de
+\gls{gp} é tratado com inferência duplamente estocástica, como nos
+\gls{gp}s profundos \citep{salimbeni2017}. A previsão de vários dias à
+frente é feita por simulação livre: o modelo é alimentado com as próprias
+previsões.
+
+% =========================================================================
+\subsection{Variáveis latentes: do PPCA ao Bayesian GPLVM}\label{sec:fund_gplvm}
+
+A \gls{ppca} \citep{tipping1999} explica cada vetor observado por um
+código de dimensão menor:
+\begin{equation}
+  \begin{aligned}
+    &\by_n = W \bx_n + \boldsymbol{\mu} + \boldsymbol{\varepsilon}_n,\\
+    &\bx_n \sim \N(\mathbf{0}, I_Q), \qquad
+     \boldsymbol{\varepsilon}_n \sim \N(\mathbf{0}, \sigma^2 I_D),
+  \end{aligned}
+  \label{eq:ppca}
+\end{equation}
+em que $\by_n \in \mathbb{R}^D$ é a $n$-ésima observação, com $D$
+componentes; $\bx_n \in \mathbb{R}^Q$, com $Q < D$, é o seu código latente,
+não observado; $W \in \mathbb{R}^{D \times Q}$ é a matriz de cargas;
+$\boldsymbol{\mu} \in \mathbb{R}^D$ é a média; e $I_Q$ e $I_D$ são
+identidades. \citet{lawrence2005} mostrou que, integrando $W$ em vez dos
+códigos, cada componente de $\by_n$ se torna um \gls{gp} com kernel linear
+nos códigos. Trocando esse kernel por um não linear, como
+\cref{eq:rbf_ard}, obtém-se o \gls{gplvm}:
+\begin{equation}
+  y_{nd} = f_d(\bx_n) + \varepsilon_{nd},
+  \qquad f_d \sim \mathcal{GP}(c_d, k), \quad d = 1, \dots, D,
+  \label{eq:gplvm}
+\end{equation}
+em que $y_{nd}$ é a componente $d$ da observação $n$; $f_d$ é a função que
+gera a componente $d$ a partir do código; $c_d$ é a sua média constante;
+o kernel $k$ é o mesmo para todas as componentes; e $\varepsilon_{nd}$ é o
+ruído, gaussiano ou Student-$t$.
+
+No \gls{gplvm} original, os códigos são estimados por \gls{map}, o que
+favorece o sobreajuste. O Bayesian GPLVM \citep{titsias2010} trata cada
+código como variável aleatória, com
+\begin{equation}
+  p(\bx_n) = \N(\mathbf{0}, I_Q),
+  \qquad
+  q(\bx_n) = \N\big(\boldsymbol{\mu}_n, \mathrm{diag}(\mathbf{s}_n^2)\big),
+  \label{eq:q_x}
+\end{equation}
+em que $p(\bx_n)$ é a priori; $q(\bx_n)$ é a posteriori aproximada; e
+$\boldsymbol{\mu}_n \in \mathbb{R}^Q$ e $\mathbf{s}_n \in \mathbb{R}^Q_{+}$
+são a média e os desvios-padrão variacionais do código $n$. Com pontos de
+indução $\bu_d$ para cada $f_d$, o \gls{elbo} é
+\begin{multline}
+  \mathcal{L} = \sum_{n=1}^{N}\sum_{d=1}^{D} m_{nd}\,
+  \E_{q(\bx_n)\,q(f_d)}\!\big[\log p\big(y_{nd} \mid f_d(\bx_n)\big)\big] \\
+  - \sum_{d=1}^{D} \KL\big[q(\bu_d) \,\|\, p(\bu_d)\big]
+  - \sum_{n=1}^{N} \KL\big[q(\bx_n) \,\|\, p(\bx_n)\big],
+  \label{eq:elbo_gplvm}
+\end{multline}
+em que $m_{nd} \in \{0, 1\}$ vale 1 se $y_{nd}$ foi observado e 0 caso
+contrário; $q(f_d)$ é a distribuição de $f_d$ obtida de $q(\bu_d)$ como em
+\cref{eq:q_fn}; e os dois termos \gls{kl} penalizam o afastamento das
+prioris dos pontos de indução e dos códigos. A máscara $m_{nd}$ faz com que
+valores faltantes não entrem na soma; eles são reconstruídos depois,
+decodificando $q(\bx_n)$. Com o kernel \gls{ard}, dimensões latentes
+desnecessárias recebem $\ell_q$ grandes, e a dimensão efetiva do código é
+ajustada pelos dados. \citet{lalchand2022} mostram como otimizar
+\cref{eq:elbo_gplvm} com \gls{svi}, em lotes e com dados faltantes.
+
+Para uma observação nova $\by_\ast$, as funções $f_d$ ficam fixas e
+otimiza-se apenas o seu código \citep{titsias2010}, maximizando
+\begin{multline}
+  \mathcal{L}_\ast = \sum_{d=1}^{D} m_{\ast d}\,
+  \E_{q(\bx_\ast)\,q(f_d)}\!\big[\log p\big(y_{\ast d} \mid f_d(\bx_\ast)\big)\big] \\
+  - \KL\big[q(\bx_\ast) \,\|\, p(\bx_\ast)\big],
+  \label{eq:elbo_novo}
+\end{multline}
+em que o índice $\ast$ indica a observação nova e $m_{\ast d}$ é a sua
+máscara. Como \cref{eq:elbo_novo} é um limite inferior de
+$\log p(\by_\ast)$, o seu valor indica o quanto a observação é plausível
+para o modelo, e $-\mathcal{L}_\ast$ pode ser usado como escore de
+anomalia.
+
+O \gls{gplvm} trata as observações como independentes dadas as funções
+$f_d$. Uma forma de introduzir o tempo é colocar uma priori de \gls{gp}
+sobre a trajetória dos códigos, como no \gls{vgpds} \citep{damianou2011}.
+No Modelo~3, a dependência temporal entra de duas outras formas, descritas
+na \cref{sec:modelos}: cada observação é uma janela de dias consecutivos, e
+os códigos de janelas sucessivas seguem uma dinâmica ajustada no treino.
+
+% =========================================================================
+\subsection{Avaliação probabilística e calibração}\label{sec:fund_aval}
+
+Os três modelos produzem distribuições preditivas, e não apenas valores
+pontuais. Por isso, além da \gls{rmse} e do \gls{mae}, que medem o erro
+da média, usamos regras de pontuação próprias, que avaliam a distribuição
+inteira e são minimizadas, em média, pela distribuição verdadeira dos
+dados \citep{gneiting2007}. A \gls{nlpd} é
+\begin{equation}
+  \mathrm{NLPD} = -\frac{1}{N_{\mathrm{av}}}
+  \sum_{i=1}^{N_{\mathrm{av}}} \log p\big(y_i \mid \mathcal{D}\big),
+  \label{eq:nlpd}
+\end{equation}
+em que $N_{\mathrm{av}}$ é o número de valores avaliados; $y_i$ é o valor
+verdadeiro; e $p(y_i \mid \mathcal{D})$ é a densidade preditiva do modelo
+nesse valor, dados os dados visíveis $\mathcal{D}$. A \gls{nlpd} penaliza
+tanto o erro quanto uma incerteza mal dimensionada: uma previsão confiante
+e errada recebe densidade baixa. Para um intervalo de nível $1-\alpha$,
+$[l_i, u_i]$, o \emph{interval score} é
+\begin{multline}
+  \mathrm{IS}_\alpha = (u_i - l_i)
+  + \frac{2}{\alpha}(l_i - y_i)\,\mathbb{I}\{y_i < l_i\} \\
+  + \frac{2}{\alpha}(y_i - u_i)\,\mathbb{I}\{y_i > u_i\},
+  \label{eq:interval_score}
+\end{multline}
+em que $l_i$ e $u_i$ são os limites inferior e superior do intervalo;
+$\alpha$ é o nível de erro nominal ($\alpha = 0{,}05$ para 95\%); e
+$\mathbb{I}\{\cdot\}$ vale 1 se a condição é verdadeira e 0 caso
+contrário. O primeiro termo pune intervalos largos; os outros dois punem
+cada valor que cai fora do intervalo, proporcionalmente à distância. A
+\emph{cobertura} é a fração dos valores verdadeiros que caem dentro do seu
+intervalo de 95\%; um modelo bem calibrado tem cobertura próxima de 95\%.
+
+Modelos aproximados costumam produzir intervalos mais estreitos do que
+deveriam. A calibração conformal \citep{vovk2005} corrige isso com um bloco
+de dados não usado no ajuste. Para cada um dos $n_c$ valores desse bloco,
+calcula-se o resíduo normalizado
+\begin{equation}
+  r_i = \frac{|y_i - \mu_i|}{w_i},
+  \qquad
+  w_i =
+  \begin{cases}
+    u_i - \mu_i, & y_i \ge \mu_i,\\
+    \mu_i - l_i, & y_i < \mu_i,
+  \end{cases}
+  \label{eq:residuo_conformal}
+\end{equation}
+em que $\mu_i$ é a média preditiva e $w_i$ é a meia-largura do intervalo
+do lado em que $y_i$ caiu. O fator conformal $\hat{c}$ é o
+$\lceil (n_c + 1)(1 - \alpha) \rceil$-ésimo menor valor de
+$r_1, \dots, r_{n_c}$, e todo intervalo novo é reescalado em torno da média:
+\begin{equation}
+  l_i' = \mu_i - \hat{c}\,(\mu_i - l_i),
+  \qquad
+  u_i' = \mu_i + \hat{c}\,(u_i - \mu_i).
+  \label{eq:intervalo_conformal}
+\end{equation}
+Um fator $\hat{c} > 1$ indica que os intervalos originais eram estreitos
+demais; $\hat{c} < 1$, que eram largos demais. A garantia de cobertura
+$1 - \alpha$ vale quando os dados de calibração e de teste são
+permutáveis; em séries temporais essa hipótese é violada, e a cobertura
+passa a ser aproximada \citep{gibbs2021}. Por isso a cobertura é sempre
+conferida no bloco de teste.
+
+Para a detecção de anomalias, cada modelo atribui um escore $a_i$ a cada
+dia, maior quando o dia é mais atípico. A qualidade da ordenação é medida
+pela \gls{auc},
+\begin{equation}
+  \mathrm{AUC} = P\big(a_{+} > a_{-}\big),
+  \label{eq:auc}
+\end{equation}
+em que $a_{+}$ é o escore de um dia rotulado como anômalo pelo \gls{usgs}
+\citep{usgs} e $a_{-}$ o de um dia normal, ambos sorteados ao acaso. Uma
+\gls{auc} de 0,5 corresponde a uma ordenação aleatória, e valores abaixo
+de 0,5 indicam que os dias rotulados recebem, em média, escores menores
+que os normais. Quando os dias com escore acima de um limiar geram
+alerta, a \emph{precisão} é a fração dos alertas que caem em dias
+rotulados, e a \emph{revocação} (\emph{recall}) é a fração dos dias
+rotulados que geram alerta.

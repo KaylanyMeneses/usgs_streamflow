@@ -1,0 +1,122 @@
+\subsection{Modelo~3: detalhes e adaptações}\label{app:m3}
+
+Este apêndice detalha o que a \cref{sec:m3} resume: as escolhas que o
+grupo fez em relação ao Bayesian GPLVM original
+\citep{titsias2010} e a busca de hiperparâmetros.
+
+\subsubsection{Adaptações em relação ao modelo original}
+\label{app:m3_adaptacoes}
+
+\paragraph{Ruído Student-$t$ por célula.}
+O modelo original usa ruído gaussiano. Aqui, cada célula $(n, d)$ tem a
+sua precisão $\tau_{nd}$ (\cref{eq:t_mistura}), e o ajuste de
+$q(\tau_{nd})$ tem forma fechada (\cref{eq:q_tau}). \emph{Por quê:} a
+vazão tem caudas muito mais pesadas que a gaussiana
+(\cref{tab:eda_cauda}); com ruído gaussiano, um único dia de cheia
+deslocaria o decodificador inteiro. \emph{Custo:} com ruído Student-$t$, as
+estatísticas $\Psi$ do modelo original deixam de ter forma fechada. Por
+isso, o valor esperado sobre o código $\bx_n$ é estimado por amostragem
+reparametrizada.
+
+\paragraph{Máscara no ELBO.}
+As células sem valor visível ($m_{nd} = 0$) são retiradas de todos os
+termos do ELBO (\cref{eq:elbo_gplvm}), como em \citet{lalchand2022}.
+\emph{Por quê:} os dias escondidos não podem influenciar o ajuste, e os
+dias sem medição não devem ser preenchidos antes do modelo. No treino,
+janelas com mais de 50\% de células invisíveis são descartadas. Só na
+inicialização dos códigos por PCA as células invisíveis recebem a média da
+sua posição.
+
+\paragraph{Janelas de várias estações num único modelo.}
+As janelas das 200 estações são empilhadas e compartilham o mesmo
+decodificador. \emph{Por quê:} estações de um mesmo estado sobem e descem
+juntas (\cref{fig:series_estado}); um decodificador comum aprende as
+formas típicas de uma janela a partir de todas elas. A diferença entre
+estações fica no código $\bx_n$ de cada janela.
+
+\paragraph{Inferência de janelas novas (Etapa B).}
+Com o decodificador congelado, só $q(\bx_*)$ é otimizado
+\citep[Seç.~4]{titsias2010bayesian}. O ponto de partida é o código da
+janela mais parecida, pela diferença quadrática média nos dias visíveis em
+comum, entre uma amostra das janelas de treino. \emph{Por quê:} partir de
+um código próximo reduz o número de passos e evita mínimos locais ruins;
+usar uma amostra, e não todas as janelas de treino, limita a memória.
+
+\paragraph{Janelas centradas na reconstrução.}
+Cada dia a reconstruir fica na posição central da sua janela.
+\emph{Por quê:} a autocorrelação de um dia para o seguinte é 0,99
+(\cref{tab:eda_autocorr}), e os dois vizinhos imediatos quase determinam
+o dia escondido. Com o dia no centro, o código é inferido com dias dos dois
+lados; numa janela fixa, um dia perto da borda teria vizinhos de um lado
+só.
+
+\paragraph{Escore normalizado pelas células visíveis.}
+O escore da janela é $-\mathcal{L}_n$ dividido pelo número de dias
+visíveis. \emph{Por quê:} $\mathcal{L}_n$ é uma soma sobre as células
+visíveis; sem a divisão, uma janela com muitos faltantes teria menos
+termos e pareceria normal só por isso.
+
+\paragraph{Escore por dia.}
+O protocolo prevê um escore por janela, mas os rótulos do USGS são por
+dia, e uma janela de 30 dias não diz qual dia é atípico. O escore por dia
+esconde o dia $t$ na sua janela centrada e mede $-\log p(y_t \mid
+\text{demais dias visíveis})$. \emph{Por quê:} localiza o dia e dá uma
+saída comparável à dos Modelos~1 e~2, que já pontuam cada dia. Um dia
+alterado também pesa mais nesse escore: na janela, ele pesa $1/W$ do
+escore.
+
+\paragraph{Janelas ancoradas na previsão de curto prazo.}
+Para $h < W$, a janela termina no dia previsto, e os dias depois da origem
+são mascarados. \emph{Por quê:} reaproveita o mecanismo da reconstrução
+(inferir o código com parte dos dias e decodificar o resto), sem precisar
+de uma dinâmica para horizontes que cabem numa janela.
+
+\paragraph{Dinâmica linear em dois passos.}
+Para $h \ge W$, os códigos seguem a dinâmica linear da \cref{sec:m3},
+ajustada por mínimos quadrados sobre pares de janelas de treino
+consecutivas da mesma estação. \emph{Por quê:} é uma versão simples do
+VGPDS \citep{damianou2011}, que colocaria uma priori de GP sobre a
+trajetória dos códigos e exigiria refazer a inferência. Como a dinâmica é ajustada só com as médias dos códigos de treino, a
+incerteza desses códigos não entra na covariância $\Sigma$, o que pode
+estreitar os intervalos crus; em $h=30$, a cobertura crua foi de 88\% a
+93\%. O fator conformal de cada horizonte corrige esse efeito.
+
+\paragraph{Calibração conformal por tarefa.}
+Há um fator conformal para a reconstrução e um para cada horizonte de
+previsão, todos calculados na calibração (\cref{eq:intervalo_conformal}).
+\emph{Por quê:} a reconstrução, a janela ancorada e a dinâmica produzem
+intervalos de qualidades diferentes. Um fator único deixaria uns largos e
+outros estreitos demais.
+
+\subsubsection{Busca de hiperparâmetros}
+\label{app:busca_modelo3}
+
+A busca Bayesiana (BoTorch, qLogNEHVI) testou 8 das 108 configurações
+candidatas na validação (\cref{tab:modelo3_busca}, na
+\cref{sec:res_modelo3}). Cada tentativa treina o modelo do zero (Etapa~A),
+infere os códigos da validação (Etapa~B) e mede a NLPD nos dias escondidos
+e o \emph{interval score} médio da previsão nos três horizontes. O número
+de tentativas foi limitado pelo custo: a configuração escolhida levou
+18 minutos por tentativa.
+
+Janelas curtas ($W = 7$) dão o melhor \emph{interval score} da previsão,
+mas as piores NLPD. Janelas de 30 dias com $\nu = 3$ (caudas mais
+pesadas) dão a melhor NLPD. Pela regra declarada antes de rodar
+(\cref{eq:regra_escolha}), venceu a configuração $Q = 5$, $M = 128$,
+$W = 30$, $\nu = 3$. Nenhuma outra ficou a menos de 2\% da sua NLPD, e o
+desempate pela previsão não chegou a ser usado. Os valores da busca vêm de
+ajustes mais curtos (1\,500 passos, contra 3\,000 no modelo final, com 120 passos na Etapa~B,
+48 sorteios na distribuição preditiva e 4 no escore da janela) e servem
+apenas para comparar as tentativas entre si. Treinado por completo, o
+modelo escolhido atinge NLPD de $-0{,}643$ na validação e $-0{,}540$ no
+teste.
+
+\paragraph{Convergência do ajuste.}
+O ELBO do treino (\cref{eq:m3_treino}), dividido pelo número de células
+visíveis, termina em $-0{,}132$ sem otimização e em $+0{,}109$ com
+otimização, depois de 3\,000 passos. Nos últimos 500 passos, ele variou
+menos de 0,006 nas duas configurações. Esses valores mostram que o ajuste
+convergiu, mas não comparam as configurações: $W$ e $\nu$ mudam o próprio
+modelo e o conjunto de janelas, e o ELBO é medido no treino. Por isso, a
+escolha usa a NLPD na validação.
+

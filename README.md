@@ -87,6 +87,12 @@ forecast_metrics(alvos, prev, split="teste")
 
 `out` é a saída de reconstrução e detecção (uma linha por estação e dia) e `prev` é a saída de forecast (uma linha por estação, origem e horizonte); os formatos estão em [Objetivo e escopo dos modelos](#objetivo-e-escopo-dos-modelos). Salve as duas na pasta do seu modelo, `data/exports/<NOME>/<modelo>/resultados.parquet` e `forecast.parquet`, para que a comparação entre os três modelos leia os arquivos no mesmo lugar. A seção 7 do `03_guia_bases_modelos.ipynb` mostra os passos 0, 5, 6 e 7 em uso com as linhas de base.
 
+O notebook do Modelo 2 também preserva os resultados e a configuração em
+`modelo2_rgp/execucoes/<id>/`. Ao concluir uma execução, ele substitui os
+dois Parquets na pasta `modelo2_rgp/` por cópias dessa execução, para a
+comparação usar os resultados mais recentes. As pastas de execuções
+anteriores permanecem intactas.
+
 ## Estrutura do repositório
 
 ```text

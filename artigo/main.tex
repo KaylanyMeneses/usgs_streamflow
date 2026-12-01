@@ -1,0 +1,187 @@
+%%%%%%%% Artigo da disciplina no formato ICML 2025 %%%%%%%%
+\documentclass{article}
+
+% --- idioma e codificação (pdflatex) ---
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazilian]{babel}     % Figura, Tabela, Referências, Apêndice
+\usepackage{icomma}               % vírgula decimal em modo matemático: $0,75$
+\usepackage{placeins}             % \FloatBarrier: tabelas não passam do ponto marcado
+
+% --- pacotes do modelo ICML ---
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{subfigure}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{longtable}            % quadro das 200 estações (apêndice)
+\newcommand{\theHalgorithm}{\arabic{algorithm}}
+\usepackage[accepted]{icml2025}   % [accepted] mostra os nomes dos autores
+
+% --- matemática ---
+\usepackage{amsmath,amssymb,mathtools,bm}
+\usepackage[brazilian,capitalize,noabbrev]{cleveref}
+
+% --- diagrama do fluxo: a Figura 1 agora é figuras/fluxo.pdf      % <-
+% Deixe o TikZ desligado (compila mais rápido). Só religue se voltar
+% a desenhar alguma figura dentro do .tex.
+% \usepackage{tikz}
+% \usetikzlibrary{positioning,arrows.meta,fit,backgrounds,calc}
+
+% --- links coloridos (citações, seções, siglas e URLs) ---
+\hypersetup{colorlinks=true,
+            linkcolor=blue!60!black,
+            citecolor=blue!60!black,
+            urlcolor=blue!60!black}
+
+% --- pastas onde o LaTeX procura os arquivos ---
+\makeatletter
+\def\input@path{{secoes/}{apendices/}}
+% \input{01_introducao} acha secoes/01_introducao.tex
+\makeatother
+\graphicspath{{figuras/}}                % \includegraphics{nome} acha figuras/nome
+
+% --- tradução do que o estilo ICML escreve em inglês ---
+\makeatletter
+% rodapé: o artigo NÃO foi publicado no ICML
+\renewcommand{\Notice@String}{Trabalho da disciplina Aprendizagem de Máquina
+  Probabilística, MDCC/UFC, 2026.2.}
+% título do resumo
+\renewenvironment{abstract}
+  {\centerline{\large\bf Resumo}\vspace{-0.12in}\begin{quote}}
+  {\par\end{quote}\vskip 0.12in}
+% "Equal contribution" e "Correspondence to"
+\renewcommand{\icmlEqualContribution}{\textsuperscript{*}Contribuição igual. }
+\renewcommand{\printAffiliationsAndNotice}[1]{%
+  \stepcounter{@affiliationcounter}%
+  {\let\thefootnote\relax\footnotetext{\hspace*{-\footnotesep}#1%
+  \forloop{@affilnum}{1}{\value{@affilnum} < \value{@affiliationcounter}}{%
+    \textsuperscript{\arabic{@affilnum}}\csname @affilname\the@affilnum\endcsname}.
+  Correspondência: \icmlcorrespondingauthor@text.
+  \ \\ \Notice@String}}}
+% "Figure 1" e "Table 1" nas legendas -> "Figura 1" e "Tabela 1"      % <-
+\AtBeginDocument{%
+  \renewcommand{\figurename}{Figura}%
+  \renewcommand{\tablename}{Tabela}%
+  \renewcommand{\fnum@figure}{\figurename~\thefigure}%
+  \renewcommand{\fnum@table}{\tablename~\thetable}%
+}
+\makeatother
+
+% --- notação usada no artigo ---
+\newcommand{\by}{\mathbf{y}}
+\newcommand{\bx}{\mathbf{x}}
+\newcommand{\bu}{\mathbf{u}}
+\newcommand{\KL}{\operatorname{KL}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\N}{\mathcal{N}}
+
+% --- lista de siglas clicáveis (precisa vir depois do hyperref) ---
+% No texto: \gls{gp}. Primeira vez: "processo gaussiano (GP)"; depois: "GP".
+\usepackage[acronym,nopostdot,nonumberlist,toc=false]{glossaries}
+\makenoidxglossaries
+\setacronymstyle{long-short}
+\input{siglas}                           % arquivo siglas.tex, na raiz do projeto
+
+% título curto, no topo de cada página
+\newcommand{\titulocurto}{Processos gaussianos robustos para vazão diária}   % <-
+\icmltitlerunning{\titulocurto}
+
+\begin{document}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% TÍTULO, AUTORES E RESUMO
+\twocolumn[
+\icmltitle{Processos Gaussianos Robustos para Reconstrução, Detecção de Anomalias%
+           \texorpdfstring{\\}{ } e Previsão de Vazão Diária: GP Student-$t$, RGP-$t$ e Bayesian GPLVM}
+
+% ordem dos autores = ordem dos modelos (1, 2, 3)
+\icmlsetsymbol{equal}{*}
+\begin{icmlauthorlist}
+\icmlauthor{José Alisson Alves Ursulino (Modelo 1)}{equal,ufc}
+\icmlauthor{Murilo Ybanez (Modelo 2)}{equal,ufc}
+\icmlauthor{Kaylany de Meneses Silva (Modelo 3)}{equal,ufc}
+\end{icmlauthorlist}
+
+\icmlaffiliation{ufc}{Mestrado e Doutorado em Ciência da Computação (MDCC),
+  Universidade Federal do Ceará, Fortaleza, Brasil}
+% PENDENTE: o grupo decide quem responde pelo artigo e coloca nome e e-mail
+\icmlcorrespondingauthor{Nome de quem responde}{email@dominio}
+
+\icmlkeywords{processos Gaussianos, inferência variacional, Student-t,
+  GPLVM, séries temporais, vazão, detecção de anomalias}
+\vskip 0.3in
+]
+
+\printAffiliationsAndNotice{\icmlEqualContribution}
+
+% título curto no topo das páginas (o estilo ICML o troca por "Title Suppressed")
+\ifdefined\fancyhead
+  \fancyhead[C]{\small\bfseries\titulocurto}
+\fi
+
+
+\begin{abstract}
+% UM parágrafo, 4 a 6 frases: problema, o que foi feito, protocolo, resultado principal.
+% No resumo, escreva as siglas por extenso, sem \gls.
+% PENDENTE: completar com o resultado principal dos três modelos.
+Séries diárias de vazão têm dias faltantes, medições com problema e forte
+sazonalidade. Comparamos três modelos probabilísticos baseados em processos
+gaussianos com ruído Student-$t$ (um GP esparso no tempo, um GP recorrente e
+um Bayesian GPLVM sobre janelas) em três tarefas: reconstrução de dias
+faltantes com incerteza, detecção de anomalias e previsão a 1, 7 e 30 dias.
+Os três usam a mesma base (200 estações do Serviço Geológico dos Estados
+Unidos, 2010--2025), os mesmos dias escondidos, os mesmos blocos
+cronológicos e as mesmas métricas, com hiperparâmetros escolhidos na
+validação e intervalos ajustados por predição conformal.
+\end{abstract}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% CORPO (máximo de 8 páginas)
+\input{01_introducao}
+\input{02_fundamentacao}
+\input{03_dados_protocolo}
+
+\FloatBarrier          % <- tabelas da Seção 3 não passam para a Seção 4
+
+
+\section{Modelos}
+\label{sec:modelos}
+% As três subseções têm a MESMA estrutura:
+%   modelo gerador -> inferência -> as três tarefas -> o que é adaptação.
+\input{04_modelo1_gp}
+\input{04_modelo2_rgp}
+\input{04_modelo3_gplvm}
+
+\input{05_configuracao}
+\input{06_resultados}
+\input{07_discussao}
+\input{08_conclusao}
+
+% nenhuma tabela ou figura do corpo pode passar deste ponto              % <-
+\FloatBarrier
+
+\section*{Contribuição dos autores}
+% Quem fez o quê: base comum, Modelo 1, Modelo 2, Modelo 3, busca Bayesiana, texto.
+
+\section*{Código e dados}
+% Repositório e fonte dos dados (API OGC Water Data da USGS), citar \citep{usgs}.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% REFERÊNCIAS
+\bibliography{references}
+\bibliographystyle{icml2025}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% APÊNDICE (sem limite de páginas)
+\clearpage          % <- antes era \newpage; \clearpage também solta as tabelas pendentes
+\appendix
+\onecolumn
+
+% lista de siglas (só aparecem as usadas com \gls{...} no texto)
+\printnoidxglossary[type=\acronymtype, title={Lista de siglas}]
+
+\section{Detalhes de cada modelo}
+\input{A_modelo1}
+\input{A_modelo2}
+\input{A_modelo3}
+
+\input{B_tabelas}
+
+\end{document}

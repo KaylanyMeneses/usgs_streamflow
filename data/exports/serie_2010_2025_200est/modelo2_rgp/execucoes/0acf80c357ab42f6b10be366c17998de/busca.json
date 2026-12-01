@@ -1,0 +1,22 @@
+[
+  {
+    "nu":3.0,
+    "lags":1,
+    "n_inducing":32,
+    "hidden":32,
+    "nlpd":0.0818444477,
+    "interval_score_forecast":3.7453899158,
+    "elegivel_2pct":true,
+    "selecionado":true
+  },
+  {
+    "nu":5.0,
+    "lags":2,
+    "n_inducing":32,
+    "hidden":32,
+    "nlpd":0.1203001447,
+    "interval_score_forecast":3.6875807274,
+    "elegivel_2pct":false,
+    "selecionado":false
+  }
+]
