@@ -1,0 +1,20 @@
+% Gerado por src/article_eda.py (notebook 19). Não edite à mão.
+\begin{table}[!htbp]
+\caption{Frequência de valores extremos de $y$ nos dias visíveis do treino, comparada com a da Gaussiana. Como $y$ é padronizado por estação, $|y|>k$ é um dia a mais de $k$ desvios-padrão da média da sua estação; acima são cheias, abaixo são vazões baixas.}
+\label{tab:eda_cauda}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccccc}
+\toprule
+ & \multicolumn{3}{c}{Observado (\%)} & & \\
+\cmidrule(lr){2-4}
+Dias com & total & acima & abaixo & Gaussiana (\%) & Razão \\
+\midrule
+$|y|>2$ & 4,36 & 3,63 & 0,73 & 4,55 & 1,0 \\
+$|y|>3$ & 0,75 & 0,66 & 0,088 & 0,27 & 2,8 \\
+$|y|>4$ & 0,20 & 0,16 & 0,040 & 0,0063 & 32 \\
+$|y|>5$ & 0,069 & 0,050 & 0,019 & 0,0001 & 1.197 \\
+\bottomrule
+\end{tabular}
+\end{table}

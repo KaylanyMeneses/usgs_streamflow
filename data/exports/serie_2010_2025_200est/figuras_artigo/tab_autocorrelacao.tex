@@ -1,0 +1,17 @@
+% Gerado por src/article_eda.py (notebook 19). Não edite à mão.
+\begin{table}[!htbp]
+\caption{Autocorrelação de $y$ por estação, no treino: correlação entre a vazão de um dia, $y(t)$, e a de $h$ dias depois, $y(t+h)$, na mesma estação. Mediana entre as 200 estações, com o 1º e o 3º quartis entre colchetes. Sem sazonalidade: $y$ menos a mediana da sua semana do ano na estação. 1 indica que $y(t+h)$ é determinado por $y(t)$; 0, que não há relação.}
+\label{tab:eda_autocorr}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcc}
+\toprule
+Horizonte & $y$ & $y$ sem sazonalidade \\
+\midrule
+$h=1$ dia & 0,99 [0,97; 0,99] & 0,96 [0,94; 0,98] \\
+$h=7$ dias & 0,89 [0,82; 0,92] & 0,78 [0,70; 0,85] \\
+$h=30$ dias & 0,64 [0,54; 0,72] & 0,50 [0,42; 0,63] \\
+\bottomrule
+\end{tabular}
+\end{table}

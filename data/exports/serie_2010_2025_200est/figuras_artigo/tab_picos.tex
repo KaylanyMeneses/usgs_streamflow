@@ -1,0 +1,20 @@
+% Gerado por src/article_eda.py (notebook 19). Não edite à mão.
+\begin{table}[!htbp]
+\caption{Com que frequência um dia real do treino já se parece com um pico sintético. Salto: $y(t)-y(t-1)$. Desvio dos vizinhos: $y(t)-\tfrac12[y(t-1)+y(t+1)]$, que um pico de $+A$ inserido no dia $t$ aumenta exatamente em $A$. Porcentagem dos 700.073 dias visíveis com os dois vizinhos visíveis. O desvio típico é pequeno: mediana de 0,014 e quantil 99\% de 0,79 em $|\cdot|$.}
+\label{tab:eda_picos}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccc}
+\toprule
+ & \multicolumn{2}{c}{Salto (\%)} & \multicolumn{2}{c}{Desvio dos vizinhos (\%)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Maior que & para cima & $|\cdot|$ & para cima & $|\cdot|$ \\
+\midrule
+$1$ & 0,72 & 1,16 & 0,33 & 0,61 \\
+$2$ & 0,16 & 0,24 & 0,060 & 0,096 \\
+$3$ & 0,048 & 0,073 & 0,016 & 0,024 \\
+$5$ & 0,0089 & 0,012 & 0,0023 & 0,0029 \\
+\bottomrule
+\end{tabular}
+\end{table}
