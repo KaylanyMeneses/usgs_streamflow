@@ -11,9 +11,11 @@ the functions below for everything else:
 normally uses. The protocol (fixed before running) is in docs/caso_unico.md.
 """
 
+import itertools
 import json
 import time
 from dataclasses import asdict
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -36,7 +38,7 @@ H_OFICIAIS = [1, 7, 30]                                            # horizons of
 ALPHA = 0.05                                                       # 95% intervals
 QUANTIL_LIMIAR = 0.99                                              # alert threshold (calibracao)
 PICOS = {"sementes": tuple(range(20)), "amplitudes": (1.0, 2.0, 3.0), "espaco": 30}
-ITERS_CONVERGENCIA = {"janela": 200, "tol": 0.02}                  # rule of ``iters_por_convergencia``
+ITERS_CONVERGENCIA = {"janela": 500, "fracao": 0.95}               # rule of ``iters_por_convergencia``
 PASTA = EXPORT_ROOT / NOME / "caso_unico"
 
 
@@ -73,15 +75,17 @@ def treino_visivel(serie_est: pd.DataFrame) -> pd.DataFrame:
 
 # ---------------------------------------------------------------- iterations
 def iters_por_convergencia(history, janela: int = ITERS_CONVERGENCIA["janela"],
-                           tol: float = ITERS_CONVERGENCIA["tol"]) -> int:
-    """Iterations needed by Stage A, read only from the training loss of a long reference run:
-    the first iteration after which the moving average (``janela``) stays within ``tol`` of the
-    total drop from its final level. Rounded up to a multiple of 100."""
-    m = pd.Series(np.asarray(history, float)).rolling(janela).mean().dropna()
-    final, queda = m.iloc[-1], abs(m.iloc[0] - m.iloc[-1])
-    fora = np.flatnonzero((m - final).abs().to_numpy() > tol * max(queda, 1e-12))
-    pos = 0 if len(fora) == 0 else min(fora[-1] + 1, len(m) - 1)
-    return int(np.ceil((m.index[pos] + 1) / 100) * 100)
+                           fracao: float = ITERS_CONVERGENCIA["fracao"]) -> int:
+    """Iterations of Stage A, read only from the training loss of a long reference run: the first
+    iteration at which the moving average (last ``janela`` iterations) has made ``fracao`` of the
+    total drop, from the mean of the first 50 iterations to the mean of the last ``janela``.
+    Robust to minibatch noise; rounded up to a multiple of 100."""
+    h = pd.Series(np.asarray(history, float))
+    inicio, final = h.iloc[:50].mean(), h.iloc[-janela:].mean()
+    m = h.rolling(janela, min_periods=1).mean()
+    alvo = inicio - fracao * (inicio - final)
+    pos = int(np.flatnonzero((m <= alvo).to_numpy())[0])
+    return int(np.ceil((pos + 1) / 100) * 100)
 
 
 def plot_loss(history, iters=None, titulo=""):
@@ -130,20 +134,99 @@ def ordenar_candidatos(res: pd.DataFrame) -> pd.DataFrame:
     return res.sort_values(["nota", "is_forecast"], kind="stable").reset_index(drop=True)
 
 
-def buscar(grade, ajustar, reconstruir, prever, serie_est, alvos, iters, log=print) -> pd.DataFrame:
+def chave(hiper: dict) -> tuple:
+    """Key of a candidate (to find its fitted model again)."""
+    return tuple(sorted((k, float(v) if isinstance(v, (int, float, np.number)) and not isinstance(v, bool)
+                         else v) for k, v in hiper.items()))
+
+
+def avaliar_candidato(hiper, ajustar, reconstruir, prever, serie_est, alvos, iters, modelos=None) -> dict:
+    """Fit one candidate on the training days and score it on the validation block."""
+    t0 = time.time()
+    modelo = ajustar(serie_est, hiper, iters)
+    if modelos is not None:
+        modelos[chave(hiper)] = modelo
+    m = metricas_validacao(serie_est, alvos, reconstruir(modelo, serie_est, "validacao"),
+                           prever(modelo, serie_est, alvos_selecao(alvos)))
+    return {**hiper, **m, "minutos": (time.time() - t0) / 60}
+
+
+def _tarefa(args):
+    """One candidate in a separate process (one torch thread)."""
+    import torch
+    hiper, ajustar, reconstruir, prever, serie_est, alvos, iters = args
+    torch.set_num_threads(1)
+    modelos = {}
+    linha = avaliar_candidato(hiper, ajustar, reconstruir, prever, serie_est, alvos, iters, modelos)
+    return linha, modelos[chave(hiper)]
+
+
+def buscar(grade, ajustar, reconstruir, prever, serie_est, alvos, iters, modelos=None, log=print,
+           processos: int = 1) -> pd.DataFrame:
     """Full grid search on the validation block: every candidate is fitted on the training days
-    with the same ``iters`` and scored by ``metricas_validacao``; returns ``ordenar_candidatos``."""
-    av = alvos_selecao(alvos)
+    with the same ``iters`` and scored by ``metricas_validacao``; returns ``ordenar_candidatos``.
+    ``modelos`` (a dict, optional) keeps the fitted models by ``chave(hiper)``: the final fit of
+    the winner is the same fit (same seed and iterations), so it does not need to be redone.
+    ``processos`` > 1 runs candidates in parallel processes (the functions must be importable,
+    as in src/caso_unico_modelos.py); the results are the same, only faster."""
     linhas = []
-    for i, hiper in enumerate(grade, 1):
-        t0 = time.time()
-        modelo = ajustar(serie_est, hiper, iters)
-        m = metricas_validacao(serie_est, alvos, reconstruir(modelo, serie_est, "validacao"),
-                               prever(modelo, serie_est, av))
-        linhas.append({**hiper, **m, "minutos": (time.time() - t0) / 60})
-        log(f"{i}/{len(grade)} {hiper} | nlpd {m['nlpd']:.3f} | is {m['is_forecast']:.3f} "
-            f"| {linhas[-1]['minutos']:.1f} min")
+    if processos > 1:
+        import multiprocessing as mp
+        import os
+        from concurrent.futures import ProcessPoolExecutor, as_completed
+        raiz = str(Path(__file__).resolve().parents[1])     # children must import src
+        os.environ["PYTHONPATH"] = raiz + os.pathsep + os.environ.get("PYTHONPATH", "")
+        with ProcessPoolExecutor(processos, mp_context=mp.get_context("spawn")) as ex:
+            futs = [ex.submit(_tarefa, (h, ajustar, reconstruir, prever, serie_est, alvos, iters)) for h in grade]
+            for i, f in enumerate(as_completed(futs), 1):
+                m, modelo = f.result()
+                linhas.append(m)
+                if modelos is not None:
+                    modelos[chave({k: m[k] for k in grade[0]})] = modelo
+                log(f"{i}/{len(grade)} {[m[k] for k in grade[0]]} | nlpd {m['nlpd']:.3f} | "
+                    f"is {m['is_forecast']:.3f} | {m['minutos']:.1f} min")
+    else:
+        for i, hiper in enumerate(grade, 1):
+            linhas.append(avaliar_candidato(hiper, ajustar, reconstruir, prever, serie_est, alvos, iters, modelos))
+            m = linhas[-1]
+            log(f"{i}/{len(grade)} {hiper} | nlpd {m['nlpd']:.3f} | is {m['is_forecast']:.3f} | {m['minutos']:.1f} min")
     return ordenar_candidatos(pd.DataFrame(linhas))
+
+
+def buscar_bayesiana(espaco: dict, ajustar, reconstruir, prever, serie_est, alvos, iters, tentativas=12,
+                     iniciais=4, modelos=None, log=print) -> pd.DataFrame:
+    """Bayesian search over the finite grid ``espaco`` (Model 3): the first ``iniciais`` candidates
+    are the nearest to Sobol points, the next ones maximize qLogNEHVI on two GP surrogates (NLPD and
+    mean interval score), with the acquisition of src/gplvm3/search.py. Each trial is scored as in
+    ``buscar``; the choice uses the same rule (``ordenar_candidatos``) on the trials run."""
+    import torch
+    from .gplvm3.search import _next_candidate
+    nomes = list(espaco)
+    cand = pd.DataFrame(itertools.product(*[sorted(espaco[k]) for k in nomes]), columns=nomes)
+    cubo = np.column_stack([(cand[k] - cand[k].min()) / (cand[k].max() - cand[k].min())
+                            if cand[k].nunique() > 1 else np.full(len(cand), 0.5) for k in nomes])
+    sobol = torch.quasirandom.SobolEngine(len(nomes), scramble=True, seed=SEMENTE).draw(iniciais).numpy()
+    feitos, linhas = [], []
+    for k in range(tentativas):
+        pend = np.setdiff1d(np.arange(len(cand)), feitos)
+        if k < iniciais:
+            idx = int(pend[np.argmin(((cubo[pend] - sobol[k]) ** 2).sum(axis=1))])
+        else:
+            perdas = pd.DataFrame(linhas)[["nlpd", "is_forecast"]].to_numpy(float)
+            idx = _next_candidate(cubo, feitos, perdas, SEMENTE + k)
+        hiper = {n: cand.loc[idx, n].item() for n in nomes}
+        m = avaliar_candidato(hiper, ajustar, reconstruir, prever, serie_est, alvos, iters, modelos)
+        linhas.append({"tentativa": k + 1, "origem_tentativa": "Sobol" if k < iniciais else "qLogNEHVI", **m})
+        feitos.append(idx)
+        log(f"tentativa {k + 1}/{tentativas} {hiper} | nlpd {m['nlpd']:.3f} | is {m['is_forecast']:.3f} "
+            f"| {m['minutos']:.1f} min")
+    return ordenar_candidatos(pd.DataFrame(linhas))
+
+
+def vencedor(res: pd.DataFrame, nomes) -> dict:
+    """Hyperparameters of the first row of ``ordenar_candidatos`` with their original types."""
+    linha = res.iloc[0]
+    return {k: linha[k].item() if hasattr(linha[k], "item") else linha[k] for k in nomes}
 
 
 # ---------------------------------------------------------------- calibration
@@ -301,6 +384,20 @@ def plot_forecast(serie_est, prev, split="validacao", titulo=""):
     plt.tight_layout(); plt.show()
 
 
+def plot_escore(serie_est, out, limiar, split="teste", titulo=""):
+    """Anomaly score of the visible days of one block, the calibration threshold and the USGS
+    labeled days (red)."""
+    d = serie_est.merge(out[["t", "escore"]], on="t")
+    d = d[(d["split"] == split) & (d["visivel"] == 1)]
+    fig, ax = plt.subplots(figsize=(15, 3.5))
+    ax.plot(d["data"], d["escore"], c="C0", lw=0.6, label="escore")
+    rot = d[d["anomalia"] == 1]
+    ax.scatter(rot["data"], rot["escore"], s=10, c="C3", zorder=3, label="dia rotulado (USGS)")
+    ax.axhline(limiar, c="k", ls="--", lw=0.8, label="limiar (calibração)")
+    ax.set_yscale("log"); ax.set_title(f"{ESTACAO}: escore em {split} {titulo}"); ax.legend(loc="upper left")
+    plt.tight_layout(); plt.show()
+
+
 def tabela_rmse(alvos, prev, bases, split="validacao", nome_modelo="modelo") -> pd.DataFrame:
     """RMSE per horizon (y scale): the model next to the baselines."""
     return pd.DataFrame({nome_modelo: forecast_metrics(alvos, prev, split=split)["rmse"],
@@ -324,13 +421,16 @@ def _json(x):
     return str(x)
 
 
-def salvar(modelo: str, out, prev, picos, config: dict, tabelas: dict) -> "Path":
-    """data/exports/<NOME>/caso_unico/<modelo>/: resultados, forecast, picos, config and the test tables."""
+def salvar(modelo: str, out, prev, picos, config: dict, tabelas: dict, busca=None) -> "Path":
+    """data/exports/<NOME>/caso_unico/<modelo>/: resultados, forecast, picos, busca, config and
+    the test tables (teste_<nome>.csv)."""
     pasta = PASTA / modelo
     pasta.mkdir(parents=True, exist_ok=True)
     out.to_parquet(pasta / "resultados.parquet", index=False)
     prev.to_parquet(pasta / "forecast.parquet", index=False)
     picos.to_csv(pasta / "picos.csv", index=False)
+    if busca is not None:
+        busca.to_csv(pasta / "busca.csv", index=False)
     with (pasta / "config.json").open("w", encoding="utf-8") as f:
         json.dump({**protocolo(), **config}, f, ensure_ascii=False, indent=2, default=_json)
     for nome, tab in tabelas.items():
