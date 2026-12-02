@@ -1,0 +1,178 @@
+[18:07:20] Nova execução 20261126_180720 | perfil completo | otimizar=True | 200 estações
+[18:07:20] Tentativa 1/8: {'latent_dim': 5, 'inducing_points': 32, 'window': 30, 'nu': 10.0}
+[18:07:52]   ajuste 500/1500 | -ELBO/célula 0.7046 | 28s
+[18:08:20]   ajuste 1000/1500 | -ELBO/célula 0.1629 | 56s
+[18:08:53]   ajuste 1500/1500 | -ELBO/célula 0.0732 | 89s
+[18:12:42]   nlpd_validacao -0.3673 | interval_score_forecast_validacao 4.6780 | 5.4 min
+[18:12:42] Tentativa 2/8: {'latent_dim': 3, 'inducing_points': 128, 'window': 7, 'nu': 10.0}
+[18:13:06]   ajuste 500/1500 | -ELBO/célula 1.0879 | 24s
+[18:13:30]   ajuste 1000/1500 | -ELBO/célula 0.6849 | 48s
+[18:13:57]   ajuste 1500/1500 | -ELBO/célula 0.6060 | 75s
+[18:16:40]   nlpd_validacao -0.1988 | interval_score_forecast_validacao 3.6774 | 4.0 min
+[18:16:40] Tentativa 3/8: {'latent_dim': 3, 'inducing_points': 64, 'window': 30, 'nu': 5.0}
+[18:17:18]   ajuste 500/1500 | -ELBO/célula 0.4550 | 37s
+[18:17:58]   ajuste 1000/1500 | -ELBO/célula 0.0940 | 78s
+[18:18:40]   ajuste 1500/1500 | -ELBO/célula 0.0483 | 119s
+[18:26:14] Continuando a execução 20261126_180720
+[18:26:14] Tentativa 3/8: {'latent_dim': 3, 'inducing_points': 64, 'window': 30, 'nu': 5.0}
+[18:26:57]   ajuste 500/1500 | -ELBO/célula 0.4550 | 39s
+[18:27:37]   ajuste 1000/1500 | -ELBO/célula 0.0940 | 80s
+[18:28:23]   ajuste 1500/1500 | -ELBO/célula 0.0483 | 125s
+[18:35:35]   nlpd_validacao -0.3398 | interval_score_forecast_validacao 5.0741 | 9.3 min
+[18:35:35] Tentativa 4/8: {'latent_dim': 5, 'inducing_points': 64, 'window': 14, 'nu': 20.0}
+[18:36:03]   ajuste 500/1500 | -ELBO/célula 0.9763 | 28s
+[18:36:27]   ajuste 1000/1500 | -ELBO/célula 0.3956 | 51s
+[18:37:14]   ajuste 1500/1500 | -ELBO/célula 0.2961 | 99s
+[18:40:32]   nlpd_validacao -0.3135 | interval_score_forecast_validacao 4.0759 | 4.9 min
+[18:40:37] Tentativa 5/8: {'latent_dim': 5, 'inducing_points': 32, 'window': 7, 'nu': 5.0}
+[18:40:48]   ajuste 500/1500 | -ELBO/célula 1.5475 | 11s
+[18:40:59]   ajuste 1000/1500 | -ELBO/célula 0.7510 | 22s
+[18:41:10]   ajuste 1500/1500 | -ELBO/célula 0.6007 | 33s
+[18:42:03]   nlpd_validacao -0.2549 | interval_score_forecast_validacao 3.8320 | 1.4 min
+[18:42:04] Tentativa 6/8: {'latent_dim': 5, 'inducing_points': 128, 'window': 30, 'nu': 3.0}
+[18:43:34]   ajuste 500/1500 | -ELBO/célula 0.4889 | 90s
+[18:45:05]   ajuste 1000/1500 | -ELBO/célula 0.0202 | 181s
+[18:46:29]   ajuste 1500/1500 | -ELBO/célula -0.0607 | 265s
+[19:00:31]   nlpd_validacao -0.6093 | interval_score_forecast_validacao 4.9719 | 18.5 min
+[19:00:32] Tentativa 7/8: {'latent_dim': 5, 'inducing_points': 128, 'window': 7, 'nu': 20.0}
+[19:00:58]   ajuste 500/1500 | -ELBO/célula 1.5379 | 25s
+[19:01:23]   ajuste 1000/1500 | -ELBO/célula 0.7853 | 50s
+[19:01:47]   ajuste 1500/1500 | -ELBO/célula 0.6505 | 75s
+[19:04:28]   nlpd_validacao -0.1417 | interval_score_forecast_validacao 3.5958 | 3.9 min
+[19:04:28] Tentativa 8/8: {'latent_dim': 2, 'inducing_points': 128, 'window': 30, 'nu': 3.0}
+[19:05:51]   ajuste 500/1500 | -ELBO/célula 0.4009 | 82s
+[19:07:16]   ajuste 1000/1500 | -ELBO/célula 0.1266 | 168s
+[19:08:41]   ajuste 1500/1500 | -ELBO/célula 0.0995 | 253s
+[19:23:30]   nlpd_validacao -0.2053 | interval_score_forecast_validacao 5.4297 | 19.0 min
+[19:23:30] Hiperparâmetros (busca Bayesiana na validação (menor NLPD; empate < 2% pelo interval score)): Q=5, M=128, janela=30, nu=3.0
+[19:23:30] Etapa A: 23,189 janelas de treino de 30 dias
+[19:25:18]   ajuste 250/3000 | -ELBO/célula 0.7861 | 107s
+[19:27:31]   ajuste 500/3000 | -ELBO/célula 0.2045 | 240s
+[19:29:47]   ajuste 750/3000 | -ELBO/célula 0.0580 | 376s
+[19:31:37]   ajuste 1000/3000 | -ELBO/célula -0.0086 | 487s
+[19:32:40]   ajuste 1250/3000 | -ELBO/célula -0.0472 | 549s
+[19:33:43]   ajuste 1500/3000 | -ELBO/célula -0.0690 | 613s
+[19:34:38]   ajuste 1750/3000 | -ELBO/célula -0.0825 | 667s
+[19:35:32]   ajuste 2000/3000 | -ELBO/célula -0.0941 | 722s
+[19:36:25]   ajuste 2250/3000 | -ELBO/célula -0.0991 | 774s
+[19:37:18]   ajuste 2500/3000 | -ELBO/célula -0.1067 | 828s
+[19:38:13]   ajuste 2750/3000 | -ELBO/célula -0.1073 | 882s
+[19:39:08]   ajuste 3000/3000 | -ELBO/célula -0.1091 | 938s
+[19:39:08] Etapa A concluída | ruído sigma=0.093 | comprimentos ARD=[5.960000038146973, 5.940000057220459, 6.320000171661377, 6.570000171661377, 6.340000152587891]
+[19:45:06]   treino: inferência 1/1 lotes | 14s | restam ~0s
+[19:45:10] reconstrucao_treino.parquet: salvo (701,200 linhas, 6.0 min)
+[19:47:06]   validacao: inferência 1/2 lotes | 116s | restam ~116s
+[19:48:03]   validacao: inferência 2/2 lotes | 173s | restam ~0s
+[19:51:07] reconstrucao_validacao.parquet: salvo (175,400 linhas, 6.0 min)
+[19:53:15]   calibracao: inferência 1/1 lotes | 128s | restam ~0s
+[19:54:11] reconstrucao_calibracao.parquet: salvo (116,800 linhas, 3.1 min)
+[19:56:12]   teste: inferência 1/2 lotes | 121s | restam ~121s
+[19:58:25]   teste: inferência 2/2 lotes | 253s | restam ~0s
+[20:00:41] reconstrucao_teste.parquet: salvo (175,400 linhas, 6.5 min)
+[20:06:51]   imputação: parte 1/2 | inferência 3/15 lotes | 369s | restam ~1478s
+[20:11:41]   imputação: parte 1/2 | inferência 6/15 lotes | 660s | restam ~990s
+[20:15:22]   imputação: parte 1/2 | inferência 9/15 lotes | 880s | restam ~587s
+[20:21:21]   imputação: parte 1/2 | inferência 12/15 lotes | 1239s | restam ~310s
+[20:25:23]   imputação: parte 1/2 | inferência 15/15 lotes | 1481s | restam ~0s
+[20:37:21]   imputação: parte 2/2 | inferência 1/1 lotes | 27s | restam ~0s
+[20:37:39] imputacao.parquet: salvo (61,716 linhas, 37.0 min)
+[21:29:14] Continuando a execução 20261126_180720
+[21:29:16] modelo.pt: reaproveitado do disco
+[21:29:16] reconstrucao_treino.parquet: reaproveitado do disco
+[21:29:16] reconstrucao_validacao.parquet: reaproveitado do disco
+[21:29:16] reconstrucao_calibracao.parquet: reaproveitado do disco
+[21:29:16] reconstrucao_teste.parquet: reaproveitado do disco
+[21:29:16] imputacao.parquet: reaproveitado do disco
+[21:31:58]   escore por dia: parte 1/7 | inferência 3/15 lotes | 161s | restam ~645s
+[21:35:02]   escore por dia: parte 1/7 | inferência 6/15 lotes | 345s | restam ~518s
+[21:38:09]   escore por dia: parte 1/7 | inferência 9/15 lotes | 533s | restam ~355s
+[21:41:02]   escore por dia: parte 1/7 | inferência 12/15 lotes | 705s | restam ~176s
+[21:43:40]   escore por dia: parte 1/7 | inferência 15/15 lotes | 864s | restam ~0s
+[21:49:20]   escore por dia: parte 2/7 | inferência 3/15 lotes | 143s | restam ~571s
+[12:13:15] Continuando a execução 20261126_180720
+[12:13:20] modelo.pt: reaproveitado do disco
+[12:13:20] reconstrucao_treino.parquet: reaproveitado do disco
+[12:13:20] reconstrucao_validacao.parquet: reaproveitado do disco
+[12:13:20] reconstrucao_calibracao.parquet: reaproveitado do disco
+[12:13:21] reconstrucao_teste.parquet: reaproveitado do disco
+[12:13:21] imputacao.parquet: reaproveitado do disco
+[12:16:34]   escore por dia: parte 1/7 | inferência 3/15 lotes | 193s | restam ~773s
+[12:19:21]   escore por dia: parte 1/7 | inferência 6/15 lotes | 360s | restam ~540s
+[12:22:06]   escore por dia: parte 1/7 | inferência 9/15 lotes | 525s | restam ~350s
+[12:24:25]   escore por dia: parte 1/7 | inferência 12/15 lotes | 664s | restam ~166s
+[12:26:19]   escore por dia: parte 1/7 | inferência 15/15 lotes | 778s | restam ~0s
+[12:31:35]   escore por dia: parte 2/7 | inferência 3/15 lotes | 133s | restam ~532s
+[12:33:51]   escore por dia: parte 2/7 | inferência 6/15 lotes | 269s | restam ~403s
+[12:36:16]   escore por dia: parte 2/7 | inferência 9/15 lotes | 414s | restam ~276s
+[12:38:41]   escore por dia: parte 2/7 | inferência 12/15 lotes | 559s | restam ~140s
+[12:40:51]   escore por dia: parte 2/7 | inferência 15/15 lotes | 689s | restam ~0s
+[12:47:02]   escore por dia: parte 3/7 | inferência 3/15 lotes | 172s | restam ~690s
+[12:50:20]   escore por dia: parte 3/7 | inferência 6/15 lotes | 371s | restam ~557s
+[12:54:17]   escore por dia: parte 3/7 | inferência 9/15 lotes | 608s | restam ~405s
+[12:57:13]   escore por dia: parte 3/7 | inferência 12/15 lotes | 784s | restam ~196s
+[13:00:19]   escore por dia: parte 3/7 | inferência 15/15 lotes | 970s | restam ~0s
+[13:09:56]   escore por dia: parte 4/7 | inferência 3/15 lotes | 282s | restam ~1128s
+[13:13:17]   escore por dia: parte 4/7 | inferência 6/15 lotes | 482s | restam ~723s
+[13:16:08]   escore por dia: parte 4/7 | inferência 9/15 lotes | 654s | restam ~436s
+[13:18:58]   escore por dia: parte 4/7 | inferência 12/15 lotes | 824s | restam ~206s
+[13:21:29]   escore por dia: parte 4/7 | inferência 15/15 lotes | 975s | restam ~0s
+[13:28:38]   escore por dia: parte 5/7 | inferência 3/15 lotes | 185s | restam ~741s
+[13:31:31]   escore por dia: parte 5/7 | inferência 6/15 lotes | 358s | restam ~538s
+[13:34:55]   escore por dia: parte 5/7 | inferência 9/15 lotes | 562s | restam ~375s
+[13:37:52]   escore por dia: parte 5/7 | inferência 12/15 lotes | 739s | restam ~185s
+[13:40:58]   escore por dia: parte 5/7 | inferência 15/15 lotes | 925s | restam ~0s
+[13:49:03]   escore por dia: parte 6/7 | inferência 3/15 lotes | 217s | restam ~867s
+[13:51:53]   escore por dia: parte 6/7 | inferência 6/15 lotes | 386s | restam ~579s
+[13:54:09]   escore por dia: parte 6/7 | inferência 9/15 lotes | 523s | restam ~348s
+[13:56:08]   escore por dia: parte 6/7 | inferência 12/15 lotes | 641s | restam ~160s
+[13:57:56]   escore por dia: parte 6/7 | inferência 15/15 lotes | 750s | restam ~0s
+[14:02:54]   escore por dia: parte 7/7 | inferência 2/12 lotes | 88s | restam ~440s
+[14:04:27]   escore por dia: parte 7/7 | inferência 4/12 lotes | 180s | restam ~361s
+[14:05:49]   escore por dia: parte 7/7 | inferência 6/12 lotes | 262s | restam ~262s
+[14:07:13]   escore por dia: parte 7/7 | inferência 8/12 lotes | 347s | restam ~173s
+[14:08:40]   escore por dia: parte 7/7 | inferência 10/12 lotes | 433s | restam ~87s
+[14:09:35]   escore por dia: parte 7/7 | inferência 12/12 lotes | 488s | restam ~0s
+[14:11:58] escore_dia.parquet: salvo (406,455 linhas, 118.6 min)
+[14:11:59] saida_bruta.parquet: salvo (1,168,800 linhas, 0.0 min)
+[14:12:00] Dinâmica latente: 22,985 pares de treino | R² por dimensão [0.724, 0.143, 0.02, 0.015, 0.019]
+[15:04:35] Continuando a execução 20261126_180720
+[15:04:37] modelo.pt: reaproveitado do disco
+[15:04:37] reconstrucao_treino.parquet: reaproveitado do disco
+[15:04:37] reconstrucao_validacao.parquet: reaproveitado do disco
+[15:04:37] reconstrucao_calibracao.parquet: reaproveitado do disco
+[15:04:37] reconstrucao_teste.parquet: reaproveitado do disco
+[15:04:38] imputacao.parquet: reaproveitado do disco
+[15:04:38] escore_dia.parquet: reaproveitado do disco
+[15:04:38] saida_bruta.parquet: reaproveitado do disco
+[15:04:40] Dinâmica latente: 22,985 pares de treino | R² por dimensão [0.724, 0.143, 0.02, 0.015, 0.019]
+[15:06:54]   forecast (janela ancorada): inferência 1/8 lotes | 133s | restam ~934s
+[15:08:54]   forecast (janela ancorada): inferência 2/8 lotes | 253s | restam ~759s
+[15:11:02]   forecast (janela ancorada): inferência 3/8 lotes | 381s | restam ~636s
+[15:12:55]   forecast (janela ancorada): inferência 4/8 lotes | 494s | restam ~494s
+[15:14:57]   forecast (janela ancorada): inferência 5/8 lotes | 617s | restam ~370s
+[15:17:02]   forecast (janela ancorada): inferência 6/8 lotes | 741s | restam ~247s
+[15:19:00]   forecast (janela ancorada): inferência 7/8 lotes | 859s | restam ~123s
+[15:20:45]   forecast (janela ancorada): inferência 8/8 lotes | 965s | restam ~0s
+[15:27:26]   forecast (dinâmica): inferência 1/4 lotes | 108s | restam ~323s
+[15:30:45]   forecast (dinâmica): inferência 2/4 lotes | 307s | restam ~307s
+[15:33:29]   forecast (dinâmica): inferência 3/4 lotes | 470s | restam ~157s
+[15:35:14]   forecast (dinâmica): inferência 4/4 lotes | 575s | restam ~0s
+[15:38:51] forecast_bruto.parquet: salvo (47,400 linhas, 34.2 min)
+[15:38:58] Calibração: limiares [4.251, 7.659] | fator de reconstrução 1.662
+[15:39:05] Teste: métricas salvas (teste_*.csv)
+[15:39:43] Execução concluída.
+[15:41:32] Continuando a execução 20261126_180720
+[15:41:52] modelo.pt: reaproveitado do disco
+[15:41:58] reconstrucao_treino.parquet: reaproveitado do disco
+[15:41:58] reconstrucao_validacao.parquet: reaproveitado do disco
+[15:41:58] reconstrucao_calibracao.parquet: reaproveitado do disco
+[15:41:59] reconstrucao_teste.parquet: reaproveitado do disco
+[15:41:59] imputacao.parquet: reaproveitado do disco
+[15:41:59] escore_dia.parquet: reaproveitado do disco
+[15:41:59] saida_bruta.parquet: reaproveitado do disco
+[15:42:10] Dinâmica latente: 22,985 pares de treino | R² por dimensão [0.724, 0.143, 0.02, 0.015, 0.019]
+[15:42:10] forecast_bruto.parquet: reaproveitado do disco
+[15:42:35] Calibração: limiares [4.251, 7.659] | fator de reconstrução 1.662
+[15:42:49] Teste: métricas salvas (teste_*.csv)
+[15:44:05] latente_treino.parquet: salvo (23,189 linhas, 0.0 min)
+[15:44:44] latente_USGS-11224000.parquet: salvo (193 linhas, 0.6 min)

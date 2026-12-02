@@ -1,0 +1,16 @@
+{
+  "origem": "busca Bayesiana na validação (menor NLPD; empate < 2% pelo interval score)",
+  "fit": {
+    "latent_dim": 5,
+    "inducing_points": 128,
+    "window": 30,
+    "nu": 3.0,
+    "iterations": 3000,
+    "batch_size": 1024,
+    "learning_rate": 0.02,
+    "code_learning_rate": 0.05,
+    "initial_noise_variance": 0.1,
+    "max_missing": 0.5,
+    "seed": 42
+  }
+}

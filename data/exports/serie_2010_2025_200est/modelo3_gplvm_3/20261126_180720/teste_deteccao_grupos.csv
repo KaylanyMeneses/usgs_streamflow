@@ -1,0 +1,13 @@
+escore,grupo,dias,recall,auc
+escore,qualificador Eqp,142,0.0,
+escore,qualificador Ice,389,0.0,
+escore,qualificador Mnt,1,0.0,
+escore,qualificador Fld,20,0.0,
+escore,Approved,144361,,0.42842443696202925
+escore,Provisional,4106,,
+escore_dia,qualificador Eqp,142,0.0,
+escore_dia,qualificador Ice,389,0.0,
+escore_dia,qualificador Mnt,1,0.0,
+escore_dia,qualificador Fld,20,0.4,
+escore_dia,Approved,144361,,0.4685858550204624
+escore_dia,Provisional,4106,,
