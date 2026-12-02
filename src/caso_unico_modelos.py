@@ -53,7 +53,7 @@ def m1_ajustar(serie_est, hiper, iters):
     """Stage A on the visible training days (minibatch of 512 days)."""
     from . import model1_gp as m1
     tr = treino_visivel(serie_est)
-    return m1.fit_stage_a(tr["t"].values, tr["y"].values, nu=float(hiper["nu"]), M=int(hiper["M"]),
+    return m1.fit_stage_a(tr["t"].to_numpy(copy=True), tr["y"].to_numpy(copy=True), nu=float(hiper["nu"]), M=int(hiper["M"]),
                           short_term=bool(hiper["curto"]), iters=iters, batch=512, seed=SEMENTE)
 
 

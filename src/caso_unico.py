@@ -88,6 +88,25 @@ def iters_por_convergencia(history, janela: int = ITERS_CONVERGENCIA["janela"],
     return int(np.ceil((pos + 1) / 100) * 100)
 
 
+def referencia(modelo: str, ajustar, serie_est, hiper: dict, iters: int, log=print) -> dict:
+    """Long reference fit that sets ITERS (training loss only). Saved in
+    caso_unico/<modelo>/referencia.json and reused when ``hiper`` and ``iters`` are the same
+    (the fit is deterministic: same code, data and seed)."""
+    arq = PASTA / modelo / "referencia.json"
+    if arq.is_file():
+        salvo = json.loads(arq.read_text(encoding="utf-8"))
+        if salvo["hiper"] == json.loads(json.dumps(hiper)) and salvo["iters"] == iters:
+            log(f"Rodada de referência lida de {arq} ({salvo['segundos'] / 60:.0f} min quando rodou).")
+            return salvo
+    t0 = time.time()
+    history = ajustar(serie_est, hiper, iters)["history"]
+    salvo = {"hiper": hiper, "iters": iters, "segundos": time.time() - t0,
+             "history": [float(x) for x in history]}
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    arq.write_text(json.dumps(salvo), encoding="utf-8")
+    return salvo
+
+
 def plot_loss(history, iters=None, titulo=""):
     fig, ax = plt.subplots(figsize=(9, 3.5))
     ax.plot(history, lw=0.4, alpha=0.5, label="loss por iteração")
