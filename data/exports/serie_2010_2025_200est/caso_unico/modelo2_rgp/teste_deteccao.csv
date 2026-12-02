@@ -1,0 +1,12 @@
+,valor
+dias,802.0
+anomalias,125.0
+taxa_base,0.15586034912718205
+auc,0.4093234859675037
+average_precision,0.12304967746485852
+recall_top1%,0.0
+limiar,1816.982098806965
+alertas,2.0
+precisao,0.0
+recall,0.0
+f1,
