@@ -1,0 +1,10 @@
+{
+  "fator": 0.9854879834965344,
+  "alpha": 0.05,
+  "bloco": "calibracao",
+  "origem": 4382,
+  "data_origem": "2021-12-31",
+  "h_max": 584,
+  "dias_avaliados": 561,
+  "regra": "um fator para todos os horizontes; fórmula de forecast_conformal_factors com os dias juntos"
+}

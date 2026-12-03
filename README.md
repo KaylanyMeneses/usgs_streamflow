@@ -50,7 +50,7 @@ Os modelos (GP Student‑t, RGP‑t e Bayesian GPLVM) ainda não estão implemen
 
 Limitações a declarar: o posto ignora a distância entre candidatos (mostre também os valores); o NLPD mede a reconstrução de dias normais, porque os escondidos são sorteados só entre dias sem rótulo; a detecção fica fora da regra, porque há poucos dias rotulados na `validacao` das estações de desenvolvimento, e a AUC da validação aparece só como aviso. No Modelo 1, a implementação está em `ordenar_candidatos`, no `notebooks/07_modelo1_gp.ipynb`; no estudo de caso, em `src/caso_unico.py`, com a regra dos 2% como sensibilidade.
 
-**Estudo de caso numa estação:** os três modelos rodam na estação `USGS-11224000` com o mesmo protocolo, escrito uma vez em `src/caso_unico.py`, nos notebooks `09` a `11` (um por modelo) e `12` (comparação). O protocolo, as decisões fixadas antes de rodar e as limitações estão em [`docs/caso_unico.md`](docs/caso_unico.md).
+**Estudo de caso numa estação:** os três modelos rodam na estação `USGS-11224000` com o mesmo protocolo, escrito uma vez em `src/caso_unico.py`, nos notebooks `09` a `11` (um por modelo), `12` (comparação) e `13` (projeção longa sobre o teste). O protocolo, as decisões fixadas antes de rodar e as limitações estão em [`docs/caso_unico.md`](docs/caso_unico.md).
 
 O roteiro de cada modelo, passo a passo, está em [Pipeline de cada modelo](#pipeline-de-cada-modelo).
 
@@ -203,6 +203,7 @@ Os notebooks numerados formam a sequência do trabalho (veja [Ordem dos notebook
 - `notebooks/07_modelo1_gp.ipynb`: exploração completa do Modelo 1 (funções em `src/model1_gp.py`): uma estação, forecast contínuo, seleção nas estações de desenvolvimento e rodada final;
 - `notebooks/09_caso_unico_modelo1.ipynb`, `10_caso_unico_modelo2.ipynb` e `11_caso_unico_modelo3.ipynb`: estudo de caso numa estação, um notebook por modelo, com o protocolo comum de `src/caso_unico.py` (veja [`docs/caso_unico.md`](docs/caso_unico.md));
 - `notebooks/12_caso_unico_comparacao.ipynb`: tabelas e figuras dos três modelos do estudo de caso, lado a lado; só lê as saídas gravadas;
+- `notebooks/13_caso_unico_projecao.ipynb`: projeção única de cada modelo sobre todo o teste, a partir do fim da calibração, com um fator conformal único tirado da calibração; usa os modelos gravados (`modelo.pt`);
 - `notebooks/usgs_streamflow.ipynb`: notebook original de consulta à API, com a exploração do esquema e do catálogo. A lógica de download dele foi levada para `src/download.py`; continua útil para explorar a API;
 - `notebooks/análise_seleção.ipynb`: notebook de análise local com base nos arquivos já presentes em `data/`, sem depender de nova chamada à API.
 

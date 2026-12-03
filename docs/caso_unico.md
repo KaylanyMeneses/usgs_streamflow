@@ -10,8 +10,15 @@ Os três modelos (GP Student‑t, RGP‑t e Bayesian GPLVM) rodam numa única es
 | `notebooks/10_caso_unico_modelo2.ipynb` | Modelo 2, RGP‑t (`src/model2_rgp.py`, do Murilo) |
 | `notebooks/11_caso_unico_modelo3.ipynb` | Modelo 3, Bayesian GPLVM (`src/gplvm3/`, da Kaylany) |
 | `notebooks/12_caso_unico_comparacao.ipynb` | tabelas e figuras dos três lado a lado; só lê as saídas gravadas |
+| `notebooks/13_caso_unico_projecao.ipynb` | projeção única sobre todo o teste, a partir do fim da calibração, com os modelos gravados |
 
-As saídas ficam em `data/exports/serie_2010_2025_200est/caso_unico/<modelo>/`: `resultados.parquet` e `forecast.parquet` (com o fator conformal), `picos.csv`, `busca.csv`, `referencia.json`, `config.json` e as tabelas do teste (`teste_*.csv`).
+As saídas ficam em `data/exports/serie_2010_2025_200est/caso_unico/<modelo>/`: `resultados.parquet` e `forecast.parquet` (com o fator conformal), `picos.csv`, `busca.csv`, `referencia.json`, `config.json` e as tabelas do teste (`teste_*.csv`). Depois vieram o `modelo.pt` (o modelo ajustado), o `fator_projecao.json` e o `projecao_teste.parquet` (seção abaixo).
+
+## Modelos gravados e projeção longa
+
+- **`modelo.pt`.** Os ajustes finais foram refeitos depois dos notebooks 09–11, com os hiperparâmetros e o `ITERS` do `config.json`, a semente 0 e o mesmo número de threads (`cu.gravar_modelo`), e gravados inteiros. Para ler: `cu.carregar_modelo(modelo)`, com o mesmo código de `src/`. O notebook 13 confere que o modelo regravado reproduz o `forecast.parquet` salvo.
+- **Projeção longa (notebook 13).** Uma única previsão por modelo, do último dia da calibração até o fim do teste (h = 1 a 877), lendo só os dias visíveis até a origem e sem picos sintéticos.
+- **Fator conformal da projeção.** Um único fator para todos os horizontes, tirado de uma projeção do último dia da validação até o fim da calibração, com a fórmula de `forecast_conformal_factors` aplicada a todos os dias juntos. É uma simplificação: os resíduos de uma mesma projeção são autocorrelacionados, e a cobertura de 95% não é garantida. As métricas oficiais do teste continuam as dos notebooks 09–11.
 
 ## Regras de condução
 
