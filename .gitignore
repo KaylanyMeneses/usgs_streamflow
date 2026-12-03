@@ -11,8 +11,5 @@ desktop.ini
 Desktop.ini
 thumbs.db
 
-# Ignora modelos salvos do estudo de caso
-data/exports/*/caso_unico/**/*.pt
-
 # Ignora VSCODE
 **/.vscode/

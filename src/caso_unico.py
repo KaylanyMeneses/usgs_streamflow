@@ -431,6 +431,97 @@ def plot_rmse_h(tab, titulo=""):
     plt.tight_layout(); plt.show()
 
 
+# ---------------------------------------------------------------- saved models
+# Threads used by the final fit of each model in notebooks 09-11 (the winner of the search was
+# fitted there: Models 1 and 2 in processes with one thread, Model 3 in the notebook with 4).
+THREADS_AJUSTE = {"modelo1_gp": 1, "modelo2_rgp": 1, "modelo3_gplvm": 4}
+
+
+def gravar_modelo(modelo: str, ajustar, serie_est, log=print) -> Path:
+    """Refit the chosen model (hiperparametros and iters of caso_unico/<modelo>/config.json, seed
+    SEMENTE, same number of threads as in notebooks 09-11) and save it in
+    caso_unico/<modelo>/modelo.pt. Never overwrites an existing file."""
+    import torch
+    arq = PASTA / modelo / "modelo.pt"
+    if arq.exists():
+        raise FileExistsError(f"{arq} já existe; não é sobrescrito.")
+    cfg = json.loads((PASTA / modelo / "config.json").read_text(encoding="utf-8"))
+    torch.set_num_threads(THREADS_AJUSTE[modelo])
+    t0 = time.time()
+    m = ajustar(serie_est, cfg["hiperparametros"], cfg["iters"])
+    torch.save({"modelo": modelo, "hiperparametros": cfg["hiperparametros"], "iters": cfg["iters"],
+                "semente": SEMENTE, "ajuste": m}, arq)
+    log(f"{modelo}: ajuste em {(time.time() - t0) / 60:.1f} min, gravado em {arq}")
+    return arq
+
+
+def carregar_modelo(modelo: str):
+    """The fitted model saved by ``gravar_modelo`` (the whole object, so the code in src/ must be
+    the same that saved it)."""
+    import torch
+    return torch.load(PASTA / modelo / "modelo.pt", weights_only=False)["ajuste"]
+
+
+# ---------------------------------------------------------------- long projection
+def alvos_projecao(serie_est, bloco: str) -> pd.DataFrame:
+    """One single origin (the last day before ``bloco``) predicting every day of the block, with
+    the same columns as forecast_targets (``avaliar`` = 1: day with a value and no label)."""
+    s = serie_est[serie_est["split"] == bloco]
+    origem = int(s["t"].min()) - 1
+    a = s[["sensor_id", "split", "t", "data", "y", "y_bruto", "aprovacao"]].assign(origem=origem)
+    a["h"] = a["t"] - origem
+    a["avaliar"] = ((s["observado"] == 1) & (s["anomalia"] == 0)).astype(int)
+    return a[["sensor_id", "split", "origem", "h", "t", "data", "y", "y_bruto", "aprovacao", "avaliar"]].reset_index(drop=True)
+
+
+def ate_a_origem(serie_est, origem: int) -> pd.DataFrame:
+    """The series with every day after the origin made invisible: whatever a model reads, it only
+    has the visible days up to the origin."""
+    return serie_est.assign(visivel=serie_est["visivel"].where(serie_est["t"] <= origem, 0))
+
+
+def projetar(prever, modelo, serie_est, bloco: str) -> pd.DataFrame:
+    """Long projection over the whole ``bloco`` from its single origin."""
+    alvos = alvos_projecao(serie_est, bloco)
+    prev = prever(modelo, ate_a_origem(serie_est, int(alvos["origem"].iloc[0])), alvos)
+    return alvos.merge(prev, on=["sensor_id", "origem", "h"], how="left", validate="one_to_one")
+
+
+def fator_unico(proj: pd.DataFrame, alpha: float = ALPHA) -> float:
+    """One conformal factor for every horizon of a projection: the formula of
+    evaluation.forecast_conformal_factors (score |y - media| / half-width on the side of y,
+    quantile ceil((n + 1)(1 - alpha)) / n), on all evaluated days together instead of per h."""
+    d = proj[proj["avaliar"] == 1].dropna(subset=["media"])
+    half = np.where(d["y"] >= d["media"], d["q975"] - d["media"], d["media"] - d["q025"])
+    s = np.sort(np.abs(d["y"] - d["media"]) / np.maximum(half, 1e-12))
+    k = int(np.ceil((len(s) + 1) * (1 - alpha))) - 1
+    return float(s[min(k, len(s) - 1)])
+
+
+def com_fator(proj: pd.DataFrame, fator: float) -> pd.DataFrame:
+    """Adds q025_conf and q975_conf: the model interval stretched by ``fator`` around the mean."""
+    return proj.assign(q025_conf=proj["media"] - fator * (proj["media"] - proj["q025"]),
+                       q975_conf=proj["media"] + fator * (proj["q975"] - proj["media"]))
+
+
+def metricas_projecao(proj: pd.DataFrame) -> dict:
+    """RMSE and coverage of the model band and of the conformal band on the evaluated days."""
+    d = proj[proj["avaliar"] == 1].dropna(subset=["media"])
+    y = d["y"]
+    return {"n": len(d), "rmse": float(np.sqrt(((y - d["media"]) ** 2).mean())),
+            "cobertura_modelo": float(y.between(d["q025"], d["q975"]).mean()),
+            "cobertura_conformal": float(y.between(d["q025_conf"], d["q975_conf"]).mean())}
+
+
+def gravar_novo(arq: Path, escrever) -> bool:
+    """Calls escrever(arq) only if ``arq`` does not exist yet (files are never overwritten)."""
+    if arq.exists():
+        print(f"{arq.name} já existe em {arq.parent}; não foi sobrescrito.")
+        return False
+    escrever(arq)
+    return True
+
+
 # ---------------------------------------------------------------- outputs
 def _json(x):
     if isinstance(x, (pd.Series, pd.DataFrame)):
