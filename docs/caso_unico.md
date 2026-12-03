@@ -44,7 +44,7 @@ As figuras finais são gravadas em PDF em `docs/artigo/figuras/` por `cu.salvar_
 | Forecast | origens a cada 7 dias; h de 1 a 30; oficiais 1, 7 e 30 |
 | Linhas de base | persistência e climatologia (funções comuns), também com conformal |
 | Calibração | limiar no quantil de 99% do escore; um fator conformal para a reconstrução e um por horizonte no forecast, todos da calibração da estação |
-| Picos sintéticos | 20 sementes × amplitudes 1, 2 e 3 em `y`. Em cada semente: dias do teste visíveis, sem rótulo e não escondidos, espaçados pelo menos 30 dias, metade com pico e metade de controle. O modelo refaz a inferência no teste com os picos inseridos. Reporta-se a média e a faixa da AUC. |
+| Picos sintéticos | 20 sementes × amplitudes 1, 2 e 3 em `y` (trocadas depois do teste por 1, 2 e 3 × σ_Δ; ver abaixo). Em cada semente: dias do teste visíveis, sem rótulo e não escondidos, espaçados pelo menos 30 dias, metade com pico e metade de controle. O modelo refaz a inferência no teste com os picos inseridos. Reporta-se a média e a faixa da AUC. |
 | Escalas | métricas em `y` e em ft³/s (o NLPD fica sempre em `y`) |
 
 | bloco | dias | escondidos | rótulos |
@@ -67,6 +67,16 @@ No M3, W = 30 e M = 128 ficaram de fora antes de rodar: com uma estação, o tre
 Nos Modelos 1 e 2, os candidatos rodam em processos paralelos (um núcleo cada). O resultado é o mesmo da execução em sequência.
 
 **Iterações.** A rodada de referência usa o candidato mais pesado da grade (M1: ν = 3, M = 350, curto; M2: ν = 3, lags = 2, M = 64; M3: Q = 5, M = 64, W = 7, ν = 3), com 5000 iterações (3000 no M2). `ITERS` é a primeira iteração em que a média móvel da loss do treino (500 iterações) já fez 95% da queda total, da média das 50 primeiras à média das 500 últimas, arredondada para cima a um múltiplo de 100. Resultado: M1, 800; M2, 1100; M3, 1400. Uma primeira versão da regra ("a média móvel fica a menos de 2% da queda total do nível final") não funcionou: no M1, o ruído do minilote é maior que essa tolerância, e a regra devolvia o fim da rodada.
+
+## Amplitudes dos picos: mudança depois do teste
+
+Com as amplitudes 1, 2 e 3 em `y`, a AUC dos picos ficou em cerca de 1,0 nos três modelos já na menor amplitude: a medida principal da detecção não separava os modelos. **Depois do teste**, as amplitudes passaram a ser 1, 2 e 3 × σ_Δ, com σ_Δ = 0,1269, o desvio padrão das diferenças diárias de `y` no treino (pares de dias consecutivos, ambos observados e visíveis; `cu.sigma_delta`). Por isso, os picos novos não são uma medida fixada antes de ver o teste, e isso deve ser declarado no artigo.
+
+- **Só os picos foram refeitos** (`cu.refazer_picos`). Foram usados os `modelo.pt` gravados, sem reajuste, com as mesmas 20 sementes, o mesmo espaçamento e os mesmos dias sorteados.
+- Treino, busca, calibração, as outras métricas do teste e a projeção não mudaram.
+- Os resultados anteriores continuam gravados em `picos_amplitude_original.csv` e `teste_picos_amplitude_original.csv`; os novos usam os nomes originais (`picos.csv` e `teste_picos.csv`).
+- No `config.json`, só a entrada `picos` foi atualizada (σ_Δ, múltiplos e amplitudes novas e originais).
+- Os notebooks 09–11 mostram ainda os picos com as amplitudes originais; o notebook 12 mostra os novos, ao lado dos originais.
 
 ## Interface de cada modelo
 

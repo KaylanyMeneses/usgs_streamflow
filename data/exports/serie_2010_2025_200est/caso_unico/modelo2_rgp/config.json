@@ -72,12 +72,23 @@
       18,
       19
     ],
-    "amplitudes": [
+    "multiplos_sigma": [
       1.0,
       2.0,
       3.0
     ],
-    "espaco": 30
+    "sigma_delta": 0.12688402217449082,
+    "amplitudes": [
+      0.12688402217449082,
+      0.25376804434898165,
+      0.3806520665234725
+    ],
+    "espaco": 30,
+    "amplitudes_original": [
+      1.0,
+      2.0,
+      3.0
+    ]
   },
   "iters_convergencia": {
     "janela": 500,

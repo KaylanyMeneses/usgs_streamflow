@@ -37,7 +37,13 @@ FC = ForecastConfig(horizons=tuple(range(1, 31)), origin_step=7)   # origins eve
 H_OFICIAIS = [1, 7, 30]                                            # horizons of the comparison
 ALPHA = 0.05                                                       # 95% intervals
 QUANTIL_LIMIAR = 0.99                                              # alert threshold (calibracao)
-PICOS = {"sementes": tuple(range(20)), "amplitudes": (1.0, 2.0, 3.0), "espaco": 30}
+# Synthetic peaks. The amplitudes were first (1, 2, 3) in y; after the test, since the AUC was
+# saturated at 1.0, they became (1, 2, 3) x sigma_delta (std of the daily differences of y in the
+# training block, ``sigma_delta``). Same seeds, spacing and drawn days; only the peaks were redone.
+SIGMA_DELTA = 0.12688402217449082                                  # sigma_delta(serie_est) of ESTACAO
+PICOS = {"sementes": tuple(range(20)), "multiplos_sigma": (1.0, 2.0, 3.0), "sigma_delta": SIGMA_DELTA,
+         "amplitudes": tuple(k * SIGMA_DELTA for k in (1.0, 2.0, 3.0)), "espaco": 30,
+         "amplitudes_original": (1.0, 2.0, 3.0)}
 ITERS_CONVERGENCIA = {"janela": 500, "fracao": 0.95}               # rule of ``iters_por_convergencia``
 PASTA = EXPORT_ROOT / NOME / "caso_unico"
 
@@ -345,7 +351,8 @@ def rodar_picos(reconstruir, modelo, serie_est, sementes=PICOS["sementes"],
             out = reconstruir(modelo, inserir_picos(serie_est, picos, a), "teste", dias=picos["t"].to_numpy())
             d = picos.merge(out[["t", "escore"]], on="t", how="left")
             ok = d["escore"].notna()
-            linhas.append({"semente": sem, "amplitude": a, "n_pico": int(d["pico"].sum()),
+            linhas.append({"semente": sem, "amplitude": a, "multiplo_sigma": a / PICOS["sigma_delta"],
+                           "n_pico": int(d["pico"].sum()),
                            "n_controle": int((d["pico"] == 0).sum()), "sem_escore": int((~ok).sum()),
                            "auc": _auc(d.loc[ok, "pico"], d.loc[ok, "escore"])})
         log(f"picos: semente {sem} pronta")
@@ -353,7 +360,40 @@ def rodar_picos(reconstruir, modelo, serie_est, sementes=PICOS["sementes"],
 
 
 def resumo_picos(res: pd.DataFrame) -> pd.DataFrame:
-    return res.groupby("amplitude")["auc"].agg(auc_media="mean", auc_min="min", auc_max="max", sementes="size")
+    chaves = ["multiplo_sigma", "amplitude"] if "multiplo_sigma" in res else ["amplitude"]
+    return res.groupby(chaves)["auc"].agg(auc_media="mean", auc_min="min", auc_max="max", sementes="size")
+
+
+def sigma_delta(serie_est) -> float:
+    """Std of the daily differences y[t+1] - y[t] in the training block, over pairs of consecutive
+    days that are both observed and visible (the scale of the synthetic peaks)."""
+    tr = serie_est[serie_est["split"] == "treino"].sort_values("t").set_index("t")
+    y = tr["y"].where((tr["observado"] == 1) & (tr["visivel"] == 1))
+    return float((y.shift(-1) - y).dropna().std())
+
+
+def refazer_picos(modelo: str, reconstruir, serie_est, log=print) -> pd.DataFrame:
+    """Redo only the synthetic peaks with the amplitudes of PICOS, using the saved model
+    (modelo.pt; nothing is refitted). The previous picos.csv and teste_picos.csv are renamed to
+    *_amplitude_original.csv (never overwritten); the new ones take the original names, and the
+    "picos" entry of config.json is updated (nothing else in it changes)."""
+    if not np.isclose(sigma_delta(serie_est), PICOS["sigma_delta"]):
+        raise ValueError("SIGMA_DELTA não confere com sigma_delta(serie_est).")
+    pasta = PASTA / modelo
+    for nome in ("picos", "teste_picos"):
+        if (pasta / f"{nome}_amplitude_original.csv").exists():
+            raise FileExistsError(f"{nome}_amplitude_original.csv já existe em {pasta}; não é sobrescrito.")
+    picos = rodar_picos(reconstruir, carregar_modelo(modelo), serie_est, log=log)
+    for nome in ("picos", "teste_picos"):
+        (pasta / f"{nome}.csv").rename(pasta / f"{nome}_amplitude_original.csv")
+    picos.to_csv(pasta / "picos.csv", index=False)
+    resumo_picos(picos).to_csv(pasta / "teste_picos.csv")
+    arq = pasta / "config.json"
+    cfg = json.loads(arq.read_text(encoding="utf-8"))
+    cfg["picos"] = PICOS
+    with arq.open("w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2, default=_json)
+    return picos
 
 
 # ---------------------------------------------------------------- figures
