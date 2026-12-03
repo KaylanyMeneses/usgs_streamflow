@@ -365,14 +365,21 @@ def alvos_continuos(serie_est, ate="validacao") -> pd.DataFrame:
     return pd.DataFrame({"sensor_id": serie_est["sensor_id"].iloc[0], "origem": origem, "h": t - origem, "t": t})
 
 
-def plot_continuo(serie_est, curva, titulo, corte=None, rotulo_corte="fim do treino"):
+def plot_continuo(serie_est, curva, titulo, corte=None, rotulo_corte="fim do treino", bruto=None):
     """Observed series (visible days) vs one continuous predicted curve with its 95% band.
-    ``curva`` has t, media, q025, q975; ``corte`` is the day t of a dashed vertical line."""
+    ``curva`` has t, media, q025, q975; ``corte`` is the day t of a dashed vertical line.
+    ``bruto`` (optional, same days): the model's own interval before the conformal factor, drawn
+    as two dashed lines (q025 and q975) over the shaded conformal band of ``curva``."""
     datas = serie_est.set_index("t")["data"]
     c = curva.sort_values("t").assign(data=lambda d: d["t"].map(datas))
     obs = serie_est[(serie_est["visivel"] == 1) & serie_est["t"].between(c["t"].min(), c["t"].max())]
     fig, ax = plt.subplots(figsize=(15, 5))
-    ax.fill_between(c["data"], c["q025"], c["q975"], color="C0", alpha=0.15, lw=0, label="intervalo 95%")
+    ax.fill_between(c["data"], c["q025"], c["q975"], color="C0", alpha=0.15, lw=0,
+                    label="intervalo 95%" if bruto is None else "intervalo 95% com o fator conformal")
+    if bruto is not None:
+        b = bruto.sort_values("t").assign(data=lambda d: d["t"].map(datas))
+        ax.plot(b["data"], b["q025"], c="C1", lw=0.8, ls="--", label="intervalo 95% do modelo (q025 e q975)")
+        ax.plot(b["data"], b["q975"], c="C1", lw=0.8, ls="--")
     ax.plot(obs["data"], obs["y"], c="k", lw=0.5, label="observado (visível)")
     ax.plot(c["data"], c["media"], c="C0", lw=1, label="média prevista")
     if corte is not None:
