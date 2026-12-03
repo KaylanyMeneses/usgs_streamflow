@@ -14,6 +14,11 @@ Os três modelos (GP Student‑t, RGP‑t e Bayesian GPLVM) rodam numa única es
 
 As saídas ficam em `data/exports/serie_2010_2025_200est/caso_unico/<modelo>/`: `resultados.parquet` e `forecast.parquet` (com o fator conformal), `picos.csv`, `busca.csv`, `referencia.json`, `config.json` e as tabelas do teste (`teste_*.csv`). Depois vieram o `modelo.pt` (o modelo ajustado), o `fator_projecao.json` e o `projecao_teste.parquet` (seção abaixo).
 
+As figuras finais são gravadas em PDF em `docs/artigo/figuras/` por `cu.salvar_figura`:
+- `serie_blocos`, `rmse_horizonte` e `picos_auc`, no notebook 12;
+- `reconstrucao_m1`, `reconstrucao_m2` e `reconstrucao_m3`, nos notebooks 09 a 11;
+- `projecao_teste`, no notebook 13.
+
 ## Modelos gravados e projeção longa
 
 - **`modelo.pt`.** Os ajustes finais foram refeitos depois dos notebooks 09–11, com os hiperparâmetros e o `ITERS` do `config.json`, a semente 0 e o mesmo número de threads (`cu.gravar_modelo`), e gravados inteiros. Para ler: `cu.carregar_modelo(modelo)`, com o mesmo código de `src/`. O notebook 13 confere que o modelo regravado reproduz o `forecast.parquet` salvo.

@@ -357,6 +357,42 @@ def resumo_picos(res: pd.DataFrame) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------- figures
+FIGURAS = Path(__file__).resolve().parents[1] / "docs" / "artigo" / "figuras"
+
+
+def salvar_figura(fig, nome: str) -> Path:
+    """Saves ``fig`` as docs/artigo/figuras/<nome>.pdf (the final figures of the paper). The PDF
+    has no creation date, so saving the same figure again gives the same file."""
+    FIGURAS.mkdir(parents=True, exist_ok=True)
+    arq = FIGURAS / f"{nome}.pdf"
+    fig.savefig(arq, bbox_inches="tight", metadata={"CreationDate": None, "ModDate": None})
+    return arq
+
+
+def plot_serie_blocos(serie_est, salvar=None):
+    """The station series (visible days) with the four blocks shaded, the hidden evaluation days
+    and the USGS labeled days."""
+    cores = {"treino": "0.92", "validacao": "C2", "calibracao": "C1", "teste": "C0"}
+    nomes = {"treino": "treino", "validacao": "validação", "calibracao": "calibração", "teste": "teste"}
+    s = serie_est.sort_values("t")
+    fig, ax = plt.subplots(figsize=(15, 4.5))
+    for b, g in s.groupby("split", sort=False):
+        ax.axvspan(g["data"].min(), g["data"].max(), color=cores[b], alpha=1 if b == "treino" else 0.12, lw=0)
+        ax.text(g["data"].min() + (g["data"].max() - g["data"].min()) / 2, 1.01, nomes[b],
+                transform=ax.get_xaxis_transform(), ha="center", va="bottom")
+    ax.plot(s["data"], s["y"].where(s["visivel"] == 1), c="k", lw=0.5, label="observado (visível)")
+    esc = s[s["escondido_aval"] == 1]
+    ax.scatter(esc["data"], esc["y"], s=6, c="C4", zorder=3, label="dia escondido (avaliação)")
+    rot = s[s["anomalia"] == 1]
+    ax.scatter(rot["data"], rot["y"], s=6, c="C3", zorder=3, label="dia rotulado (USGS)")
+    ax.set_ylabel("y"); ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.08), ncol=3, frameon=False)
+    ax.set_title(f"{ESTACAO}: série e blocos", pad=20)
+    plt.tight_layout()
+    if salvar:
+        salvar_figura(fig, salvar)
+    plt.show()
+
+
 def alvos_continuos(serie_est, ate="validacao") -> pd.DataFrame:
     """One single origin (last training day) predicting every day of block ``ate``: the
     continuous curve for the figures (never enters the metrics)."""
@@ -365,11 +401,12 @@ def alvos_continuos(serie_est, ate="validacao") -> pd.DataFrame:
     return pd.DataFrame({"sensor_id": serie_est["sensor_id"].iloc[0], "origem": origem, "h": t - origem, "t": t})
 
 
-def plot_continuo(serie_est, curva, titulo, corte=None, rotulo_corte="fim do treino", bruto=None):
+def plot_continuo(serie_est, curva, titulo, corte=None, rotulo_corte="fim do treino", bruto=None, salvar=None):
     """Observed series (visible days) vs one continuous predicted curve with its 95% band.
     ``curva`` has t, media, q025, q975; ``corte`` is the day t of a dashed vertical line.
     ``bruto`` (optional, same days): the model's own interval before the conformal factor, drawn
-    as two dashed lines (q025 and q975) over the shaded conformal band of ``curva``."""
+    as two dashed lines (q025 and q975) over the shaded conformal band of ``curva``.
+    ``salvar`` (optional): name of the PDF in docs/artigo/figuras (``salvar_figura``)."""
     datas = serie_est.set_index("t")["data"]
     c = curva.sort_values("t").assign(data=lambda d: d["t"].map(datas))
     obs = serie_est[(serie_est["visivel"] == 1) & serie_est["t"].between(c["t"].min(), c["t"].max())]
@@ -385,7 +422,10 @@ def plot_continuo(serie_est, curva, titulo, corte=None, rotulo_corte="fim do tre
     if corte is not None:
         ax.axvline(datas[corte], c="C3", ls="--", lw=1, label=rotulo_corte)
     ax.set_title(f"{ESTACAO}: {titulo}"); ax.set_ylabel("y"); ax.legend(loc="upper left")
-    plt.tight_layout(); plt.show()
+    plt.tight_layout()
+    if salvar:
+        salvar_figura(fig, salvar)
+    plt.show()
 
 
 def plot_forecast(serie_est, prev, split="validacao", titulo=""):
@@ -430,12 +470,15 @@ def tabela_rmse(alvos, prev, bases, split="validacao", nome_modelo="modelo") -> 
                          **{n: forecast_metrics(alvos, b, split=split)["rmse"] for n, b in bases.items()}})
 
 
-def plot_rmse_h(tab, titulo=""):
+def plot_rmse_h(tab, titulo="", salvar=None):
     ax = tab.plot(figsize=(9, 4), marker=".", ms=5)
     for h in H_OFICIAIS:
         ax.axvline(h, c="gray", lw=0.5, ls="--")
     ax.set_xlabel("h (dias após a origem)"); ax.set_ylabel("RMSE (escala de y)"); ax.set_title(titulo)
-    plt.tight_layout(); plt.show()
+    plt.tight_layout()
+    if salvar:
+        salvar_figura(ax.figure, salvar)
+    plt.show()
 
 
 # ---------------------------------------------------------------- saved models
