@@ -14,6 +14,25 @@ import pandas as pd
 OUTPUT_COLUMNS = ["sensor_id", "t", "media", "q025", "q975", "escore"]
 
 
+def select_hyperparameters(results: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """Choose the lowest forecast interval score among candidates within 2% of the best NLPD."""
+    columns = ["nlpd", "interval_score_forecast"]
+    missing = set(columns).difference(results.columns)
+    if missing:
+        raise ValueError(f"Resultados da busca sem colunas: {sorted(missing)}")
+    if results.empty or not results.index.is_unique:
+        raise ValueError("A busca precisa de candidatos com índices únicos.")
+    if not np.isfinite(results[columns].to_numpy(dtype=float)).all():
+        raise ValueError("NLPD e interval score da busca devem ser finitos.")
+
+    best_nlpd = results["nlpd"].min()
+    eligible = results["nlpd"] <= best_nlpd + 0.02 * abs(best_nlpd)
+    selected = results.loc[eligible].sort_values(
+        ["interval_score_forecast", "nlpd"], kind="stable"
+    ).iloc[0]
+    return selected, eligible
+
+
 def check_output(out: pd.DataFrame) -> pd.DataFrame:
     """Validate a model output and return it with sensor_id as string."""
     missing = set(OUTPUT_COLUMNS).difference(out.columns)

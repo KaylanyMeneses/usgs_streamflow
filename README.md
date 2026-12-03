@@ -42,6 +42,16 @@ Os modelos (GP Student‑t, RGP‑t e Bayesian GPLVM) ainda não estão implemen
 
 **Regras comuns:** parâmetros ajustados só no `treino`; hiperparâmetros escolhidos na `validacao`; limiar de alerta e fatores conformais na `calibracao`; o `teste` só mede. A otimização de hiperparâmetros prevista no relatório técnico é a Bayesiana com BoTorch; quem usar outra ferramenta (por exemplo, Optuna) deve declarar isso na comparação.
 
+**Regra de escolha dos hiperparâmetros (a mesma nos três modelos, declarada antes de rodar):** cada candidato é treinado só no `treino` das estações de desenvolvimento, com o mesmo número de iterações para todos, e avaliado na `validacao`.
+
+1. `posto_is`: posto do candidato pelo interval score do forecast em cada horizonte (h = 1, 7, 30), com a média dos três postos. Cada horizonte pesa igual, sem que a escala maior do h = 30 domine.
+2. `posto_nlpd`: posto pelo NLPD nos dias escondidos da `validacao` (reconstrução).
+3. Nota = média de `posto_is` e `posto_nlpd`; vence a menor. Empate: menor interval score médio em h = 1, 7, 30.
+
+Limitações a declarar: o posto ignora a distância entre candidatos (mostre também os valores); o NLPD mede a reconstrução de dias normais, porque os escondidos são sorteados só entre dias sem rótulo; a detecção fica fora da regra, porque há poucos dias rotulados na `validacao` das estações de desenvolvimento, e a AUC da validação aparece só como aviso. No Modelo 1, a implementação está em `ordenar_candidatos`, no `notebooks/07_modelo1_gp.ipynb`; no estudo de caso, em `src/caso_unico.py`, com a regra dos 2% como sensibilidade.
+
+**Estudo de caso numa estação:** os três modelos rodam na estação `USGS-11224000` com o mesmo protocolo, escrito uma vez em `src/caso_unico.py`, nos notebooks `09` a `11` (um por modelo), `12` (comparação) e `13` (projeção longa sobre o teste). O protocolo, as decisões fixadas antes de rodar e as limitações estão em [`docs/caso_unico.md`](docs/caso_unico.md).
+
 O roteiro de cada modelo, passo a passo, está em [Pipeline de cada modelo](#pipeline-de-cada-modelo).
 
 ## Pipeline de cada modelo
@@ -66,7 +76,7 @@ origens = forecast_origins(serie, FORECAST)
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **1. Ler a entrada**               | `load_inputs(NOME, "modelo1_gp")` → `gp_arrays(entradas, sid)` (local) ou `gp_global_arrays(entradas)` (global)                 | `load_inputs(NOME, "modelo2_rgp")` → `rgp_arrays(entradas)` → `add_seasonal_channels(rgp, serie)` | `load_inputs(NOME, "modelo3_gplvm")` → `gplvm_arrays` (janelas) e `load_inputs(NOME, "modelo3_gplvm_dinamica")` → `gplvm_sequence_arrays` (sequência)                         |
 | **2. Ajustar (só treino)**         | GP variacional com verossimilhança Student‑t e kernel periódico × RBF + RBF, em `t_train`/`y_train`                             | ELBO com verossimilhança Student‑t só nos dias de `fit_mask`                                      | GPLVM com Student‑t nas janelas de `select_split(gl, "treino")`, com a máscara; depois, a dinâmica x_{k+1} = f(x_k, sazonal) nas janelas da sequência com `split == "treino"` |
-| **3. Hiperparâmetros (validação)** | ν, número de pontos de indução, período: pelo NLPD nos escondidos da validação e pelo erro de forecast nas origens da validação | idem, mais o tamanho da RNN                                                                       | idem, mais a dimensão latente e o tamanho da janela                                                                                                                           |
+| **3. Hiperparâmetros (validação)** | ν, número de pontos de indução e termo de curto prazo (o período anual é fixo): pelo NLPD nos escondidos da validação e pelo erro de forecast nas origens da validação | idem, mais o tamanho da RNN                                                                       | idem, mais a dimensão latente e o tamanho da janela                                                                                                                           |
 | **4. Reconstruir e pontuar**       | prever em todos os dias, condicionando em `t_context`; escore 1/E[τ]                                                            | ler a sequência e prever os dias de cada bloco; escore 1/E[τ]                                     | inferir q(X) de cada janela com os parâmetros congelados; escore −ELBO da janela, repetido nos dias (`windows_to_days`)                                                       |
 | **5. Forecast em cada origem**     | `gp_forecast_inputs` (ou `gp_global_forecast_inputs`) → prever `t_pred`                                                         | `rgp_forecast_inputs`: a RNN lê só até a origem e simula os estados à frente                      | `gplvm_forecast_inputs`: inferir os códigos das janelas já vistas, projetar a dinâmica e decodificar os `alvos`                                                               |
 
@@ -190,6 +200,10 @@ Os notebooks numerados formam a sequência do trabalho (veja [Ordem dos notebook
 - `notebooks/04_entradas_modelo1_gp.ipynb`: lê a `serie` salva, escolhe a estação do caso local e gera e salva a entrada do Modelo 1 (GP Student‑t) em `data/exports/<NOME>/modelo1_gp/`. Não ajusta o modelo;
 - `notebooks/05_entradas_modelo2_rgp.ipynb`: o mesmo para o Modelo 2 (RGP‑t), em `.../modelo2_rgp/`;
 - `notebooks/06_entradas_modelo3_gplvm.ipynb`: o mesmo para o Modelo 3 (Bayesian GPLVM), com as janelas, em `.../modelo3_gplvm/`;
+- `notebooks/07_modelo1_gp.ipynb`: exploração completa do Modelo 1 (funções em `src/model1_gp.py`): uma estação, forecast contínuo, seleção nas estações de desenvolvimento e rodada final;
+- `notebooks/09_caso_unico_modelo1.ipynb`, `10_caso_unico_modelo2.ipynb` e `11_caso_unico_modelo3.ipynb`: estudo de caso numa estação, um notebook por modelo, com o protocolo comum de `src/caso_unico.py` (veja [`docs/caso_unico.md`](docs/caso_unico.md));
+- `notebooks/12_caso_unico_comparacao.ipynb`: tabelas e figuras dos três modelos do estudo de caso, lado a lado; só lê as saídas gravadas;
+- `notebooks/13_caso_unico_projecao.ipynb`: projeção única de cada modelo sobre todo o teste, a partir do fim da calibração, com um fator conformal único tirado da calibração; usa os modelos gravados (`modelo.pt`);
 - `notebooks/usgs_streamflow.ipynb`: notebook original de consulta à API, com a exploração do esquema e do catálogo. A lógica de download dele foi levada para `src/download.py`; continua útil para explorar a API;
 - `notebooks/análise_seleção.ipynb`: notebook de análise local com base nos arquivos já presentes em `data/`, sem depender de nova chamada à API.
 
@@ -218,6 +232,10 @@ Os exemplos desses documentos são ilustrativos (por exemplo, séries horárias 
 - `src/model_exports.py`: salva e lê a entrada de cada modelo em Parquet, em `data/exports/<NOME>/<modelo>/` (`gp_table`, `rgp_table`, `gplvm_table`, `save_inputs`, `load_inputs`), e a converte de volta nos arrays (`gp_arrays`, `rgp_arrays`, `gplvm_arrays`, que devolvem o mesmo que as funções de `src/model_inputs.py`). `gp_global_arrays` monta a entrada do GP com várias estações juntas (`X = [t, índice da estação]`), para um GP global; `gplvm_sequence_table`/`gplvm_sequence_arrays` salvam e leem a sequência de janelas do GPLVM;
 - `src/forecast.py`: tarefa de forecast comum: `ForecastConfig` (horizontes e espaçamento das origens, ajustáveis), `forecast_origins`, `forecast_targets`, entradas cortadas na origem (`gp_forecast_inputs`, `gp_global_forecast_inputs`, `rgp_forecast_inputs`, `gplvm_forecast_inputs`) e linhas de base (`persistence_forecast`, `climatology_forecast`);
 - `src/evaluation.py`: confere o formato da saída dos modelos e calcula as métricas de reconstrução, conformal e detecção de anomalias (`add_alerts` gera a coluna `alerta`), e as de forecast por horizonte (`forecast_metrics`, `forecast_conformal_factors`, `apply_forecast_conformal`);
+- `src/model1_gp.py`: Modelo 1 (GP esparso com ruído Student‑t): kernel, Etapa A (`fit_stage_a`), Etapa B (`refit_q`), `predict`, `run_block` e `run_forecast`;
+- `src/model2_rgp.py`: Modelo 2 (RGP‑t), trazido da branch `rgpt-murilo`;
+- `src/gplvm3/`: Modelo 3 (Bayesian GPLVM), trazido da branch `kay_meneses`, com README próprio;
+- `src/caso_unico.py` e `src/caso_unico_modelos.py`: o protocolo do estudo de caso numa estação e os três modelos no formato comum (`ajustar`, `reconstruir`, `prever`);
 - `src/plots.py`: gera gráficos de série temporal por estação;
 - `src/main.py`: a partir dos arquivos gerados pelo download, monta a tabela de observações (`build_observation_table`), o resumo por estação (`build_analysis_dataset`) e a tabela de modelagem (`build_model_dataset`). Por padrão, usa o período, o parâmetro e a estatística de `src/config.py` (`.env`); para outros valores, passe `config=DownloadConfig(...)`.
 
