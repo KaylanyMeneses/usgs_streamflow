@@ -202,7 +202,8 @@ Os notebooks numerados formam a sequência do trabalho (veja [Ordem dos notebook
 - `notebooks/06_entradas_modelo3_gplvm.ipynb`: o mesmo para o Modelo 3 (Bayesian GPLVM), com as janelas, em `.../modelo3_gplvm/`;
 - `notebooks/07_modelo1_gp.ipynb`: exploração completa do Modelo 1 (funções em `src/model1_gp.py`): uma estação, forecast contínuo, seleção nas estações de desenvolvimento e rodada final;
 - `notebooks/09_caso_unico_modelo1.ipynb`, `10_caso_unico_modelo2.ipynb` e `11_caso_unico_modelo3.ipynb`: estudo de caso numa estação, um notebook por modelo, com o protocolo comum de `src/caso_unico.py` (veja [`docs/caso_unico.md`](docs/caso_unico.md));
-- `notebooks/12_caso_unico_comparacao.ipynb`: tabelas e figuras dos três modelos do estudo de caso, lado a lado; só lê as saídas gravadas;
+- `notebooks/08_caso_unico_descritiva.ipynb`: análise descritiva da estação do estudo de caso (tabela por bloco, perfil sazonal, diferenças diárias, autocorrelação, dias faltantes e rotulados), sem modelos;
+- `notebooks/12_caso_unico_comparacao.ipynb`: tabelas e figuras dos três modelos do estudo de caso, lado a lado, e as figuras de resultados do artigo; lê as saídas gravadas;
 - `notebooks/13_caso_unico_projecao.ipynb`: projeção única de cada modelo sobre todo o teste, a partir do fim da calibração, com um fator conformal único tirado da calibração; usa os modelos gravados (`modelo.pt`);
 - `notebooks/usgs_streamflow.ipynb`: notebook original de consulta à API, com a exploração do esquema e do catálogo. A lógica de download dele foi levada para `src/download.py`; continua útil para explorar a API;
 - `notebooks/análise_seleção.ipynb`: notebook de análise local com base nos arquivos já presentes em `data/`, sem depender de nova chamada à API.

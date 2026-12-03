@@ -400,12 +400,30 @@ def refazer_picos(modelo: str, reconstruir, serie_est, log=print) -> pd.DataFram
 FIGURAS = Path(__file__).resolve().parents[1] / "docs" / "artigo" / "figuras"
 
 
-def salvar_figura(fig, nome: str) -> Path:
+def salvar_figura(fig, nome: str, largura: float | None = None, sobrescrever: bool = False) -> Path:
     """Saves ``fig`` as docs/artigo/figuras/<nome>.pdf (the final figures of the paper). The PDF
-    has no creation date, so saving the same figure again gives the same file."""
+    has no creation date, so saving the same figure again gives the same file.
+    ``largura`` (inches): the PDF has exactly this width (the height keeps the proportion; no
+    tight bounding box, so the figure should use a constrained layout).
+    An existing PDF is never replaced by a different one unless ``sobrescrever`` is True; saving
+    the same bytes again is not a change."""
+    import io
     FIGURAS.mkdir(parents=True, exist_ok=True)
     arq = FIGURAS / f"{nome}.pdf"
-    fig.savefig(arq, bbox_inches="tight", metadata={"CreationDate": None, "ModDate": None})
+    kw = {"metadata": {"CreationDate": None, "ModDate": None}}
+    if largura is None:
+        kw["bbox_inches"] = "tight"
+    else:
+        fig.set_size_inches(largura, fig.get_figheight() * largura / fig.get_figwidth())
+    buf = io.BytesIO()
+    fig.savefig(buf, format="pdf", **kw)
+    novo = buf.getvalue()
+    if arq.exists():
+        if arq.read_bytes() == novo:
+            return arq
+        if not sobrescrever:
+            raise FileExistsError(f"{arq} já existe com outro conteúdo; não é sobrescrito.")
+    arq.write_bytes(novo)
     return arq
 
 

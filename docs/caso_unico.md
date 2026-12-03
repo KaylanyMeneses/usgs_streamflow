@@ -6,6 +6,8 @@ Os três modelos (GP Student‑t, RGP‑t e Bayesian GPLVM) rodam numa única es
 |---|---|
 | `src/caso_unico.py` | o protocolo: estação, alvos, iterações, busca e regra de escolha, calibração, avaliação, picos sintéticos, figuras e gravação |
 | `src/caso_unico_modelos.py` | os três modelos no formato comum (`ajustar`, `reconstruir`, `prever`); o código dos modelos não é alterado |
+| `src/caso_unico_figuras.py` | figuras e tabelas do artigo (notebooks 08 e 12) |
+| `notebooks/08_caso_unico_descritiva.ipynb` | análise descritiva da estação, sem modelos |
 | `notebooks/09_caso_unico_modelo1.ipynb` | Modelo 1, GP Student‑t (`src/model1_gp.py`) |
 | `notebooks/10_caso_unico_modelo2.ipynb` | Modelo 2, RGP‑t (`src/model2_rgp.py`, do Murilo) |
 | `notebooks/11_caso_unico_modelo3.ipynb` | Modelo 3, Bayesian GPLVM (`src/gplvm3/`, da Kaylany) |
@@ -14,10 +16,14 @@ Os três modelos (GP Student‑t, RGP‑t e Bayesian GPLVM) rodam numa única es
 
 As saídas ficam em `data/exports/serie_2010_2025_200est/caso_unico/<modelo>/`: `resultados.parquet` e `forecast.parquet` (com o fator conformal), `picos.csv`, `busca.csv`, `referencia.json`, `config.json` e as tabelas do teste (`teste_*.csv`). Depois vieram o `modelo.pt` (o modelo ajustado), o `fator_projecao.json` e o `projecao_teste.parquet` (seção abaixo).
 
-As figuras finais são gravadas em PDF em `docs/artigo/figuras/` por `cu.salvar_figura`:
+As figuras finais são gravadas em PDF em `docs/artigo/figuras/` por `cu.salvar_figura`, que nunca troca um PDF existente por outro diferente:
+- `perfil_sazonal`, `diferencas_diarias` e `autocorrelacao`, no notebook 08 (análise descritiva, sem modelos), que também grava `docs/artigo/descritiva.csv`;
 - `serie_blocos`, `rmse_horizonte` e `picos_auc`, no notebook 12;
+- `reconstrucao_zoom`, `reconstrucao_dispersao`, `forecast_origens` e `escore_teste`, no notebook 12 (seção 6, `src/caso_unico_figuras.py`), com 5,5 polegadas de largura e os intervalos conformais;
 - `reconstrucao_m1`, `reconstrucao_m2` e `reconstrucao_m3`, nos notebooks 09 a 11;
 - `projecao_teste`, no notebook 13.
+
+Na `forecast_origens`, as três origens foram escolhidas pelo comportamento observado (maior subida, pico e maior queda), só para ilustrar. No exemplo de pico da `escore_teste`, cada `modelo.pt` refaz só a inferência do teste com os picos (semente 0, 2 σ_Δ), sem gravar nenhuma métrica; os escores aparecem como posto entre os escores da calibração de cada modelo, porque as escalas dos três são diferentes.
 
 ## Modelos gravados e projeção longa
 
